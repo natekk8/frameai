@@ -1,0 +1,9 @@
+{
+  "install": "npm --prefix app ci",
+  "terminals": [
+    {
+      "name": "Frame Dev Server",
+      "command": "npm --prefix app run dev -- --host 0.0.0.0 --port 5173"
+    }
+  ]
+}
