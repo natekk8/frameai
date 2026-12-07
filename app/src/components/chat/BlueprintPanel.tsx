@@ -49,13 +49,7 @@ export function BlueprintPanel({ artifact, onClose }: BlueprintPanelProps) {
   }
 
   return (
-    <motion.aside
-      initial={{ opacity: 0, x: 24 }}
-      animate={{ opacity: 1, x: 0 }}
-      exit={{ opacity: 0, x: 24 }}
-      transition={{ duration: 0.28, ease: [0.22, 1, 0.36, 1] }}
-      className="flex h-full w-full lg:w-[480px] xl:w-[540px] shrink-0 flex-col border-l border-border bg-surface"
-    >
+    <aside className="flex h-full w-full lg:w-[496px] shrink-0 flex-col border-l border-border bg-surface">
       {/* Header */}
       <div className="flex items-center justify-between gap-2 border-b border-border px-4 py-3">
         <div className="min-w-0">
@@ -205,6 +199,6 @@ export function BlueprintPanel({ artifact, onClose }: BlueprintPanelProps) {
           )}
         </div>
       </ScrollArea>
-    </motion.aside>
+    </aside>
   )
 }

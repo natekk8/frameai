@@ -11,6 +11,7 @@ import {
   Menu,
   PanelLeftOpen,
   PanelRightOpen,
+  Pencil,
 } from 'lucide-react'
 import { pickNextGreeting, STARTER_PROMPTS } from '@/lib/greetings'
 import { useStudioStore } from '@/store/useStudioStore'
@@ -33,11 +34,16 @@ export function FrameThread({ threadId }: FrameThreadProps) {
     projects,
     threads,
     renameThread,
+    renameProject,
     activeBlueprint,
     setActiveBlueprint,
   } = useStudioStore()
 
   const [greeting, setGreeting] = useState<string>(() => pickNextGreeting())
+  const [editingHeader, setEditingHeader] = useState<
+    null | { kind: 'thread' | 'project'; id: string }
+  >(null)
+  const [headerDraft, setHeaderDraft] = useState('')
 
   const messages = useAuiState((s) => s.thread.messages)
   const currentThread = threads.find((t) => t.id === threadId)
@@ -76,9 +82,22 @@ export function FrameThread({ threadId }: FrameThreadProps) {
     setGreeting((prev) => pickNextGreeting(prev))
   }
 
+  const commitHeaderEdit = () => {
+    if (!editingHeader) return
+    const trimmed = headerDraft.trim()
+    if (trimmed) {
+      if (editingHeader.kind === 'project') {
+        renameProject(editingHeader.id, trimmed)
+      } else {
+        renameThread(editingHeader.id, trimmed)
+      }
+    }
+    setEditingHeader(null)
+  }
+
   return (
     <ThreadPrimitive.Root className="relative flex h-full min-w-0 flex-1 flex-col bg-canvas">
-      {/* Quiet Apple Top Bar */}
+      {/* Quiet Apple Top Bar with Inline Renaming */}
       <header className="flex h-13 sm:h-14 shrink-0 items-center justify-between gap-2 px-3.5 sm:px-6">
         <div className="flex items-center gap-2 min-w-0">
           <button
@@ -107,14 +126,77 @@ export function FrameThread({ threadId }: FrameThreadProps) {
             <div className="flex items-center gap-1.5 text-[13px] text-muted-foreground min-w-0">
               {activeProject && (
                 <>
-                  <span className="truncate font-medium text-foreground/85">
-                    {activeProject.name}
-                  </span>
+                  {editingHeader?.kind === 'project' &&
+                  editingHeader.id === activeProject.id ? (
+                    <input
+                      type="text"
+                      value={headerDraft}
+                      onChange={(e) => setHeaderDraft(e.target.value)}
+                      onKeyDown={(e) => {
+                        if (e.key === 'Enter') commitHeaderEdit()
+                        if (e.key === 'Escape') setEditingHeader(null)
+                      }}
+                      onBlur={commitHeaderEdit}
+                      autoFocus
+                      aria-label="Rename active project"
+                      className="w-32 sm:w-44 rounded-lg border border-primary/50 bg-elevated px-2 py-0.5 text-[13px] font-medium text-foreground focus:outline-none"
+                    />
+                  ) : (
+                    <button
+                      type="button"
+                      onClick={() => {
+                        setEditingHeader({
+                          kind: 'project',
+                          id: activeProject.id,
+                        })
+                        setHeaderDraft(activeProject.name)
+                      }}
+                      title="Click to rename project"
+                      className="group/title inline-flex items-center gap-1 rounded-md px-1 py-0.5 font-medium text-foreground/85 hover:bg-hover/70 hover:text-foreground transition-colors truncate"
+                    >
+                      <span className="truncate">{activeProject.name}</span>
+                      <Pencil className="h-2.5 w-2.5 opacity-0 group-hover/title:opacity-60 transition-opacity shrink-0" />
+                    </button>
+                  )}
                   <span className="opacity-35">/</span>
                 </>
               )}
+
               {currentThread && currentThread.title !== 'New Frame' && (
-                <span className="truncate">{currentThread.title}</span>
+                <>
+                  {editingHeader?.kind === 'thread' &&
+                  editingHeader.id === currentThread.id ? (
+                    <input
+                      type="text"
+                      value={headerDraft}
+                      onChange={(e) => setHeaderDraft(e.target.value)}
+                      onKeyDown={(e) => {
+                        if (e.key === 'Enter') commitHeaderEdit()
+                        if (e.key === 'Escape') setEditingHeader(null)
+                      }}
+                      onBlur={commitHeaderEdit}
+                      autoFocus
+                      aria-label="Rename active chat"
+                      className="w-40 sm:w-64 rounded-lg border border-primary/50 bg-elevated px-2 py-0.5 text-[13px] text-foreground focus:outline-none"
+                    />
+                  ) : (
+                    <button
+                      type="button"
+                      onClick={() => {
+                        setEditingHeader({
+                          kind: 'thread',
+                          id: currentThread.id,
+                        })
+                        setHeaderDraft(currentThread.title)
+                      }}
+                      title="Click to rename chat"
+                      className="group/title inline-flex items-center gap-1 rounded-md px-1 py-0.5 hover:bg-hover/70 hover:text-foreground transition-colors truncate"
+                    >
+                      <span className="truncate">{currentThread.title}</span>
+                      <Pencil className="h-2.5 w-2.5 opacity-0 group-hover/title:opacity-60 transition-opacity shrink-0" />
+                    </button>
+                  )}
+                </>
               )}
             </div>
           )}
@@ -142,7 +224,7 @@ export function FrameThread({ threadId }: FrameThreadProps) {
             <motion.div
               initial={{ opacity: 0, y: 10 }}
               animate={{ opacity: 1, y: 0 }}
-              transition={{ duration: 0.42, ease: [0.22, 1, 0.36, 1] }}
+              transition={{ duration: 0.4, ease: [0.22, 1, 0.36, 1] }}
               className="flex flex-col items-center text-center mb-6 sm:mb-9"
             >
               <VoiceOrb
@@ -174,13 +256,8 @@ export function FrameThread({ threadId }: FrameThreadProps) {
             </motion.div>
 
             <motion.div
-              initial={{ opacity: 0, y: 12 }}
-              animate={{ opacity: 1, y: 0 }}
-              transition={{
-                duration: 0.44,
-                delay: 0.05,
-                ease: [0.22, 1, 0.36, 1],
-              }}
+              layoutId="frame-composer-dock"
+              transition={{ duration: 0.36, ease: [0.22, 1, 0.36, 1] }}
               className="w-full flex justify-center"
             >
               <FrameComposer centered />
@@ -191,8 +268,8 @@ export function FrameThread({ threadId }: FrameThreadProps) {
               initial={{ opacity: 0, y: 12 }}
               animate={{ opacity: 1, y: 0 }}
               transition={{
-                duration: 0.46,
-                delay: 0.1,
+                duration: 0.44,
+                delay: 0.08,
                 ease: [0.22, 1, 0.36, 1],
               }}
               className="mt-4 sm:mt-6 grid w-full max-w-[660px] grid-cols-1 gap-2 sm:gap-2.5 sm:grid-cols-2"
@@ -238,7 +315,13 @@ export function FrameThread({ threadId }: FrameThreadProps) {
               <ArrowDown className="h-3.5 w-3.5" />
             </ThreadPrimitive.ScrollToBottom>
 
-            <FrameComposer />
+            <motion.div
+              layoutId="frame-composer-dock"
+              transition={{ duration: 0.36, ease: [0.22, 1, 0.36, 1] }}
+              className="w-full"
+            >
+              <FrameComposer />
+            </motion.div>
           </ThreadPrimitive.ViewportFooter>
         </AuiIf>
       </ThreadPrimitive.Viewport>

@@ -1,4 +1,5 @@
 import { useRef, useState } from 'react'
+import { AnimatePresence, motion } from 'motion/react'
 import { AuiIf, ComposerPrimitive } from '@assistant-ui/react'
 import {
   ArrowUp,
@@ -56,12 +57,21 @@ export function FrameComposer({ centered = false }: FrameComposerProps) {
     setPromptMode,
   } = useStudioStore()
 
+  const currentModel = getTargetModel(selectedTargetModel)
   const [modelPopoverOpen, setModelPopoverOpen] = useState(false)
+  const [activeFamilyTab, setActiveFamilyTab] = useState<ModelFamilyId>(
+    currentModel.family,
+  )
   const [modePopoverOpen, setModePopoverOpen] = useState(false)
   const [attachedFile, setAttachedFile] = useState<string | null>(null)
   const fileInputRef = useRef<HTMLInputElement>(null)
 
-  const currentModel = getTargetModel(selectedTargetModel)
+  const handleModelPopoverChange = (open: boolean) => {
+    if (open) {
+      setActiveFamilyTab(currentModel.family)
+    }
+    setModelPopoverOpen(open)
+  }
 
   const handleFileChange = (e: React.ChangeEvent<HTMLInputElement>) => {
     const file = e.target.files?.[0]
@@ -70,6 +80,11 @@ export function FrameComposer({ centered = false }: FrameComposerProps) {
     }
     e.target.value = ''
   }
+
+  const filteredModels = TARGET_MODELS.filter(
+    (m) => m.family === activeFamilyTab,
+  )
+  const activeFamilyMeta = MODEL_FAMILIES.find((f) => f.id === activeFamilyTab)
 
   return (
     <ComposerPrimitive.Root
@@ -114,8 +129,11 @@ export function FrameComposer({ centered = false }: FrameComposerProps) {
 
       <div className="flex items-center justify-between gap-2 px-3 sm:px-3.5 pb-2.5 sm:pb-3 pt-1">
         <div className="flex items-center gap-1 min-w-0">
-          {/* Target Coding Model Selector */}
-          <Popover open={modelPopoverOpen} onOpenChange={setModelPopoverOpen}>
+          {/* Target Coding Model Selector — Logo-only Provider Tabs + Filtered Models */}
+          <Popover
+            open={modelPopoverOpen}
+            onOpenChange={handleModelPopoverChange}
+          >
             <PopoverTrigger
               className={cn(
                 'inline-flex items-center gap-1.5 sm:gap-2 rounded-full border border-border/80 bg-canvas/65 px-2.5 sm:px-3 py-1.5 text-xs font-medium text-foreground',
@@ -126,67 +144,111 @@ export function FrameComposer({ centered = false }: FrameComposerProps) {
                 family={currentModel.family}
                 className="size-3.5 shrink-0"
               />
-              <span className="truncate max-w-[110px] sm:max-w-[150px]">{currentModel.name}</span>
-              <ChevronDown className="h-3 w-3 text-muted-foreground shrink-0" />
+              <span className="truncate max-w-[110px] sm:max-w-[150px]">
+                {currentModel.name}
+              </span>
+              <ChevronDown
+                className={cn(
+                  'h-3 w-3 text-muted-foreground shrink-0 transition-transform duration-200',
+                  modelPopoverOpen && 'rotate-180',
+                )}
+              />
             </PopoverTrigger>
             <PopoverContent
               align="start"
               sideOffset={10}
-              className="w-[min(288px,calc(100vw-2rem))] rounded-[20px] p-2 bg-popover/95 backdrop-blur-2xl border-border shadow-lg"
+              className="w-[min(268px,calc(100vw-2rem))] rounded-[22px] p-2 bg-popover/96 backdrop-blur-2xl border border-border/90 shadow-2xl gap-2"
             >
-              <div className="px-2.5 py-1.5 text-[11px] font-medium text-muted-foreground">
-                Target model
-              </div>
-              <div className="max-h-[320px] overflow-y-auto space-y-3 pr-0.5">
+              {/* Logo-only Provider Switcher */}
+              <div className="relative grid grid-cols-3 gap-1 rounded-[14px] bg-canvas/85 p-1 border border-border/80">
                 {MODEL_FAMILIES.map((family) => {
-                  const models = TARGET_MODELS.filter(
-                    (m) => m.family === family.id,
-                  )
+                  const active = activeFamilyTab === family.id
                   return (
-                    <div key={family.id}>
-                      <div className="flex items-center gap-1.5 px-2.5 pb-1 text-[11px] font-medium text-muted-foreground/80">
-                        <ProviderMark
-                          family={family.id}
-                          className="size-3 shrink-0"
+                    <button
+                      key={family.id}
+                      type="button"
+                      onClick={() => setActiveFamilyTab(family.id)}
+                      title={family.label}
+                      aria-label={family.label}
+                      className={cn(
+                        'relative z-10 flex h-8 items-center justify-center rounded-[10px] transition-colors duration-150',
+                        active
+                          ? 'text-foreground'
+                          : 'text-muted-foreground/70 hover:text-foreground',
+                      )}
+                    >
+                      {active && (
+                        <motion.span
+                          layoutId="composer-provider-pill"
+                          transition={{
+                            type: 'spring',
+                            stiffness: 440,
+                            damping: 34,
+                          }}
+                          className="absolute inset-0 -z-10 rounded-[10px] bg-elevated border border-border/80 shadow-xs"
                         />
-                        <span>{family.label}</span>
-                      </div>
-                      <div className="space-y-0.5">
-                        {models.map((m) => {
-                          const active = m.id === selectedTargetModel
-                          return (
-                            <button
-                              key={m.id}
-                              type="button"
-                              onClick={() => {
-                                setSelectedTargetModel(m.id)
-                                setModelPopoverOpen(false)
-                              }}
-                              className={cn(
-                                'flex w-full items-center justify-between gap-2 rounded-[12px] px-2.5 py-2 text-left transition-colors',
-                                active
-                                  ? 'bg-accent text-foreground'
-                                  : 'text-muted-foreground hover:bg-hover hover:text-foreground',
-                              )}
-                            >
-                              <div className="min-w-0">
-                                <div className="text-[12.5px] font-medium text-foreground">
-                                  {m.name}
-                                </div>
-                                <div className="truncate text-[11px] text-muted-foreground">
-                                  {m.style}
-                                </div>
-                              </div>
-                              {active && (
-                                <Check className="h-3.5 w-3.5 shrink-0 text-primary" />
-                              )}
-                            </button>
-                          )
-                        })}
-                      </div>
-                    </div>
+                      )}
+                      <ProviderMark
+                        family={family.id}
+                        className={cn(
+                          'size-4 transition-transform duration-150',
+                          active ? 'scale-105' : 'opacity-75',
+                        )}
+                      />
+                    </button>
                   )
                 })}
+              </div>
+
+              {/* Filtered Models for Selected Provider */}
+              <div className="px-1">
+                <div className="px-2 pb-1 text-[11px] font-medium text-muted-foreground/75">
+                  {activeFamilyMeta?.label}
+                </div>
+                <AnimatePresence mode="wait" initial={false}>
+                  <motion.div
+                    key={activeFamilyTab}
+                    initial={{ opacity: 0, y: 4 }}
+                    animate={{ opacity: 1, y: 0 }}
+                    exit={{ opacity: 0, y: -3 }}
+                    transition={{ duration: 0.15, ease: [0.22, 1, 0.36, 1] }}
+                    className="space-y-0.5"
+                  >
+                    {filteredModels.map((m) => {
+                      const active = m.id === selectedTargetModel
+                      return (
+                        <button
+                          key={m.id}
+                          type="button"
+                          onClick={() => {
+                            setSelectedTargetModel(m.id)
+                            setModelPopoverOpen(false)
+                          }}
+                          className={cn(
+                            'flex w-full items-center justify-between gap-2.5 rounded-[12px] px-2.5 py-2 text-left transition-all duration-150 active:scale-[0.985]',
+                            active
+                              ? 'bg-accent text-foreground'
+                              : 'text-muted-foreground hover:bg-hover/80 hover:text-foreground',
+                          )}
+                        >
+                          <div className="min-w-0">
+                            <div className="text-[13px] font-medium text-foreground">
+                              {m.name}
+                            </div>
+                            <div className="truncate text-[11px] text-muted-foreground">
+                              {m.style}
+                            </div>
+                          </div>
+                          {active && (
+                            <span className="flex size-4 shrink-0 items-center justify-center rounded-full bg-primary text-primary-foreground">
+                              <Check className="h-2.5 w-2.5 stroke-[2.75]" />
+                            </span>
+                          )}
+                        </button>
+                      )
+                    })}
+                  </motion.div>
+                </AnimatePresence>
               </div>
             </PopoverContent>
           </Popover>
@@ -207,7 +269,7 @@ export function FrameComposer({ centered = false }: FrameComposerProps) {
             <PopoverContent
               align="start"
               sideOffset={10}
-              className="w-[248px] rounded-[20px] p-1.5 bg-popover/95 backdrop-blur-2xl border-border shadow-lg"
+              className="w-[min(248px,calc(100vw-2rem))] rounded-[20px] p-1.5 bg-popover/96 backdrop-blur-2xl border border-border/90 shadow-2xl gap-0.5"
             >
               {MODE_OPTIONS.map((opt) => {
                 const active = opt.id === promptMode
@@ -220,14 +282,14 @@ export function FrameComposer({ centered = false }: FrameComposerProps) {
                       setModePopoverOpen(false)
                     }}
                     className={cn(
-                      'flex w-full items-start justify-between gap-2 rounded-[12px] px-3 py-2 text-left transition-colors',
+                      'flex w-full items-center justify-between gap-2 rounded-[12px] px-3 py-2 text-left transition-all duration-150 active:scale-[0.985]',
                       active
                         ? 'bg-accent text-foreground'
-                        : 'hover:bg-hover text-muted-foreground hover:text-foreground',
+                        : 'hover:bg-hover/80 text-muted-foreground hover:text-foreground',
                     )}
                   >
-                    <div>
-                      <div className="text-xs font-medium text-foreground">
+                    <div className="min-w-0">
+                      <div className="text-[12.5px] font-medium text-foreground">
                         {opt.label}
                       </div>
                       <div className="text-[11px] text-muted-foreground">
@@ -235,7 +297,9 @@ export function FrameComposer({ centered = false }: FrameComposerProps) {
                       </div>
                     </div>
                     {active && (
-                      <Check className="mt-0.5 h-3.5 w-3.5 shrink-0 text-primary" />
+                      <span className="flex size-4 shrink-0 items-center justify-center rounded-full bg-primary text-primary-foreground">
+                        <Check className="h-2.5 w-2.5 stroke-[2.75]" />
+                      </span>
                     )}
                   </button>
                 )

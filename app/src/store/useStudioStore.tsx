@@ -111,6 +111,7 @@ interface StudioContextValue extends PersistedState {
   renameThread: (threadId: string, title: string) => void
   selectProject: (projectId: string | null) => void
   createProject: (name: string, description: string, targetModel: string) => StudioProject
+  renameProject: (projectId: string, name: string) => void
   deleteProject: (projectId: string) => void
 }
 
@@ -275,6 +276,17 @@ export function StudioProvider({ children }: { children: React.ReactNode }) {
     return project
   }, [])
 
+  const renameProject = useCallback((projectId: string, name: string) => {
+    const trimmed = name.trim()
+    if (!trimmed) return
+    setState((prev) => ({
+      ...prev,
+      projects: prev.projects.map((p) =>
+        p.id === projectId ? { ...p, name: trimmed, updatedAt: Date.now() } : p,
+      ),
+    }))
+  }, [])
+
   const deleteProject = useCallback((projectId: string) => {
     setState((prev) => ({
       ...prev,
@@ -311,6 +323,7 @@ export function StudioProvider({ children }: { children: React.ReactNode }) {
       renameThread,
       selectProject,
       createProject,
+      renameProject,
       deleteProject,
     }),
     [
@@ -332,6 +345,7 @@ export function StudioProvider({ children }: { children: React.ReactNode }) {
       renameThread,
       selectProject,
       createProject,
+      renameProject,
       deleteProject,
     ]
   )

@@ -83,9 +83,9 @@ function FrameStudioApp() {
               <motion.div
                 key="desktop-sidebar"
                 initial={{ width: 0, opacity: 0 }}
-                animate={{ width: 264, opacity: 1 }}
+                animate={{ width: 260, opacity: 1 }}
                 exit={{ width: 0, opacity: 0 }}
-                transition={{ duration: 0.2, ease: [0.22, 1, 0.36, 1] }}
+                transition={{ duration: 0.3, ease: [0.22, 1, 0.36, 1] }}
                 className="hidden lg:block h-full overflow-hidden shrink-0"
               >
                 <Sidebar onCollapse={() => setSidebarOpen(false)} />
@@ -106,15 +106,22 @@ function FrameStudioApp() {
           {/* Main Thread Canvas (remounts cleanly per threadId for fresh LocalRuntime) */}
           <ThreadRuntimeHost key={activeThreadId} threadId={activeThreadId} />
 
-          {/* Desktop Right-Hand Blueprint Inspector */}
-          <AnimatePresence>
+          {/* Desktop Right-Hand Blueprint Inspector — width-animated so center glides smoothly */}
+          <AnimatePresence initial={false}>
             {activeBlueprint && (
-              <div className="hidden lg:flex h-full shrink-0">
+              <motion.div
+                key="desktop-blueprint"
+                initial={{ width: 0, opacity: 0 }}
+                animate={{ width: 496, opacity: 1 }}
+                exit={{ width: 0, opacity: 0 }}
+                transition={{ duration: 0.34, ease: [0.22, 1, 0.36, 1] }}
+                className="hidden lg:flex h-full overflow-hidden shrink-0"
+              >
                 <BlueprintPanel
                   artifact={activeBlueprint}
                   onClose={() => setActiveBlueprint(null)}
                 />
-              </div>
+              </motion.div>
             )}
           </AnimatePresence>
 

@@ -200,8 +200,8 @@ void main() {
   float breath = sin(u_time * 1.85) * 0.011 * (0.6 + u_pulse);
   float radius = 0.66 + breath + u_hover * 0.02 - u_press * 0.025 + rippleWave * 0.016;
 
-  // Crisp anti-aliased sphere mask
-  float aa = 0.016;
+  // Crisp sub-pixel Retina anti-aliasing (zero blurriness at any size)
+  float aa = max(fwidth(dist) * 1.15, 0.004);
   float sphereMask = 1.0 - smoothstep(radius - aa, radius + aa, dist);
 
   // Soft atmospheric bloom guaranteed to reach 0.000 before canvas edge (ZERO square box)
@@ -236,20 +236,22 @@ void main() {
   vec2 sampleUv = localUv + mouseSwirl + rippleOffset;
   float amp = u_amplitude + u_hover * 0.09 + u_press * 0.14 + u_impulse * 0.22;
 
-  // Smooth domain-warped 3D fluid
+  // High-definition domain-warped 3D fluid with fine secondary caustic detail
   vec2 warp = vec2(
-    snoise(vec3(sampleUv * 1.65 + vec2(1.7, 3.1), t * 0.55)),
-    snoise(vec3(sampleUv * 1.65 + vec2(8.3, 2.4), t * 0.55 + 4.0))
+    snoise(vec3(sampleUv * 1.7 + vec2(1.7, 3.1), t * 0.55)),
+    snoise(vec3(sampleUv * 1.7 + vec2(8.3, 2.4), t * 0.55 + 4.0))
   ) * (0.28 + amp * 1.15);
 
-  float n1 = snoise(vec3((sampleUv + warp) * 1.55, t * 0.42)) * 0.5 + 0.5;
-  float n2 = snoise(vec3((sampleUv - warp * 0.65) * 2.35 + 4.2, t * 0.62)) * 0.5 + 0.5;
-  float n3 = snoise(vec3((sampleUv + warp * 0.35) * 1.15 - 2.1, t * 0.32 + 9.0)) * 0.5 + 0.5;
+  float n1 = snoise(vec3((sampleUv + warp) * 1.6, t * 0.42)) * 0.5 + 0.5;
+  float n2 = snoise(vec3((sampleUv - warp * 0.65) * 2.6 + 4.2, t * 0.62)) * 0.5 + 0.5;
+  float n3 = snoise(vec3((sampleUv + warp * 0.35) * 1.2 - 2.1, t * 0.32 + 9.0)) * 0.5 + 0.5;
+  float nDetail = snoise(vec3((sampleUv + warp * 0.5) * 4.4 + 1.3, t * 0.75)) * 0.5 + 0.5;
 
   // Warm layered palette blend
   vec3 col = mix(u_color2, u_color0, smoothstep(0.18, 0.82, n1));
-  col = mix(col, u_color1, smoothstep(0.32, 0.92, n2) * 0.72);
-  col = mix(col, mix(u_color1, vec3(1.0, 0.96, 0.92), 0.35), pow(n3, 2.4) * (0.4 + u_hover * 0.16));
+  col = mix(col, u_color1, smoothstep(0.30, 0.90, n2) * 0.72);
+  col = mix(col, mix(u_color1, vec3(1.0, 0.96, 0.92), 0.38), pow(n3, 2.3) * (0.4 + u_hover * 0.16));
+  col += (nDetail - 0.5) * 0.055 * u_color1;
 
   // Localized luminous bloom right under the hovering/held cursor
   float cursorSpot = exp(-mouseDist * mouseDist * 3.4) * (u_hover * 0.28 + u_press * 0.26);
@@ -533,10 +535,13 @@ export const VoiceOrb: FC<VoiceOrbProps> = memo(
       let lastTs = startTs;
 
       const syncSize = () => {
-        const dpr = Math.min(window.devicePixelRatio || 1, 2);
+        const baseDpr = Math.min(Math.max(window.devicePixelRatio || 1, 2), 3);
+        const supersample = baseDpr * 1.25;
         const rect = canvas.getBoundingClientRect();
-        const w = Math.max(2, Math.round(rect.width * dpr));
-        const h = Math.max(2, Math.round(rect.height * dpr));
+        const cssW = Math.max(rect.width, canvas.clientWidth || 64);
+        const cssH = Math.max(rect.height, canvas.clientHeight || 64);
+        const w = Math.max(64, Math.round(cssW * supersample));
+        const h = Math.max(64, Math.round(cssH * supersample));
         if (canvas.width !== w || canvas.height !== h) {
           canvas.width = w;
           canvas.height = h;
