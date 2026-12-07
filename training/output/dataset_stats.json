@@ -1,0 +1,42 @@
+{
+  "sft_total": 3200,
+  "dpo_total": 900,
+  "anti_patterns_used": 65,
+  "target_models_used": 11,
+  "validation_errors": 0,
+  "sft_modes": {
+    "MULTI_TURN_FLOW": 1760,
+    "DISCOVERY_LONG": 320,
+    "BLUEPRINT_HANDOFF": 320,
+    "GENERAL_CODING_REPLAY": 480,
+    "DESIGN_CRITIQUE": 320
+  },
+  "sft_domains": {
+    "Creative Editor": 453,
+    "E-commerce": 453,
+    "Social / AI App": 453,
+    "Engineering": 480,
+    "Fintech / Dashboard": 454,
+    "SaaS Workspace": 454,
+    "Landing Page": 453
+  },
+  "sft_target_models": {
+    "Claude Opus 5.5": 248,
+    "OpenAI Sol": 247,
+    "Gemini Carbon": 247,
+    "OpenAI Luna": 247,
+    "Claude Haiku 5.5": 248,
+    "Claude Sonnet 5.5": 248,
+    "Gemini Hydrogen": 247,
+    "OpenAI Terra": 247,
+    "OpenAI Astra": 247,
+    "Claude Fable 5.2": 247,
+    "Gemini Neon": 247
+  },
+  "dpo_axes": {
+    "dependent_gating_vs_premature_dump": 225,
+    "target_adapter_compliance": 225,
+    "assertive_critique_vs_sycophancy": 315,
+    "think_budget_and_grounding": 135
+  }
+}

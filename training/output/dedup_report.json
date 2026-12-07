@@ -1,0 +1,23 @@
+{
+  "source_files": 277,
+  "raw_chunks": 4084,
+  "dropped_exact_duplicates": 11,
+  "dropped_near_duplicates": 24,
+  "kept_unique_chunks": 4049,
+  "kept_total_chars": 4219955,
+  "estimated_tokens": 1110514,
+  "topics": {
+    "anti_slop_and_craft": 57,
+    "color_oklch_and_dark_mode": 645,
+    "contrast_wcag_and_apca": 502,
+    "design_systems_and_archetypes": 445,
+    "edge_states_and_loading": 173,
+    "engineering_standards": 138,
+    "forms_validation_and_filters": 911,
+    "grids_spacing_and_geometry": 216,
+    "keyboard_and_a11y": 188,
+    "motion_physics_and_perf": 310,
+    "responsive_mobile_and_thumb": 185,
+    "typography_and_fluid_clamp": 279
+  }
+}

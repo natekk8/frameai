@@ -1,0 +1,33 @@
+# Dependencies & build artifacts
+node_modules/
+.next/
+out/
+dist/
+build/
+
+# Python environments & caches
+__pycache__/
+*.py[cod]
+*$py.class
+.venv/
+venv/
+*.egg-info/
+
+# Environment & secrets
+.env
+.env.local
+.env.*.local
+
+# Large model checkpoints & weights (keep eval reports)
+artifacts_qwen35/*
+!artifacts_qwen35/eval_report.md
+!artifacts_qwen35/eval_report.json
+*.safetensors
+*.onnx
+*.onnx_data
+*.bin
+*.pt
+
+# OS & Editor
+.DS_Store
+Thumbs.db

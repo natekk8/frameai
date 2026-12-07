@@ -1,0 +1,12 @@
+# Reddit - Prove your humanity
+
+# Prove your humanity
+
+We’re committed to safety and security. But not for bots. Complete the challenge below and let us know you’re
+a real person.
+
+Reddit, Inc. © "2026". All rights reserved.
+
+User Agreement
+Content Policy
+Help

@@ -1,0 +1,59 @@
+{
+  "model_name_or_path": "Qwen/Qwen3.5-4B",
+  "hardware_target": "NVIDIA RTX 4060 8GB VRAM",
+  "verified_vram_benchmark": {
+    "load_4bit_nf4_mib": 3149.1,
+    "seq_1536_chunked_ce_peak_alloc_mib": 6938.6,
+    "seq_1536_step_time_sec": 8.8,
+    "seq_2048_chunked_ce_peak_alloc_mib": 7112.9,
+    "seq_2048_peak_reserved_mib": 7896.0
+  },
+  "quantization": {
+    "load_in_4bit": true,
+    "bnb_4bit_quant_type": "nf4",
+    "bnb_4bit_use_double_quant": true,
+    "bnb_4bit_compute_dtype": "bfloat16",
+    "use_kernels": false
+  },
+  "lora": {
+    "r": 16,
+    "lora_alpha": 32,
+    "lora_dropout": 0.05,
+    "target_modules": [
+      "q_proj", "k_proj", "v_proj", "o_proj",
+      "gate_proj", "up_proj", "down_proj"
+    ]
+  },
+  "sft": {
+    "max_seq_length": 2048,
+    "use_chunked_ce": true,
+    "chunked_ce_chunk_size": 512,
+    "per_device_train_batch_size": 1,
+    "gradient_accumulation_steps": 16,
+    "learning_rate": 1e-4,
+    "num_train_epochs": 2,
+    "lr_scheduler_type": "cosine",
+    "warmup_ratio": 0.05,
+    "optim": "paged_adamw_8bit",
+    "gradient_checkpointing": true,
+    "packing": false
+  },
+  "dpo": {
+    "beta": 0.1,
+    "max_length": 2048,
+    "max_prompt_length": 1024,
+    "per_device_train_batch_size": 1,
+    "gradient_accumulation_steps": 16,
+    "learning_rate": 5e-6,
+    "num_train_epochs": 1,
+    "optim": "paged_adamw_8bit",
+    "gradient_checkpointing": true
+  },
+  "dataset_mix": {
+    "target_sft_total": 3200,
+    "multi_turn_flows_pct": 55,
+    "single_turn_targeted_pct": 30,
+    "general_coding_replay_pct": 15,
+    "target_dpo_pairs": 900
+  }
+}

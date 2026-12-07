@@ -1,0 +1,179 @@
+@import "tailwindcss";
+
+@font-face {
+  font-family: "Geist";
+  src: url("./assets/Geist-Variable.woff2") format("woff2");
+  font-weight: 100 900;
+  font-style: normal;
+  font-display: swap;
+}
+
+@font-face {
+  font-family: "Geist Mono";
+  src: url("./assets/GeistMono-Variable.woff2") format("woff2");
+  font-weight: 100 900;
+  font-style: normal;
+  font-display: swap;
+}
+
+@font-face {
+  font-family: "Sentient";
+  src: local("Sentient Medium"), local("Sentient-Medium"), local("Sentient");
+  font-weight: 500;
+  font-style: normal;
+  font-display: swap;
+}
+
+@theme {
+  --font-display: "Sentient", Georgia, "Times New Roman", serif;
+  --font-sans: "Geist", -apple-system, BlinkMacSystemFont, "Segoe UI", sans-serif;
+  --font-mono: "Geist Mono", ui-monospace, SFMono-Regular, Menlo, monospace;
+
+  --color-obsidian: #09080a;
+  --color-obsidian-elevated: #110e13;
+  --color-obsidian-hover: #18131b;
+
+  --color-td-50: #fff4ef;
+  --color-td-100: #ffe6d9;
+  --color-td-200: #ffc9b7;
+  --color-td-300: #ffab93;
+  --color-td-400: #ff8a6b;
+  --color-td-500: #c85a49;
+  --color-td-600: #a24c51;
+  --color-td-700: #7d3e55;
+  --color-td-800: #582e56;
+  --color-td-900: #3d1939;
+}
+
+:root {
+  --surface-canvas: #09080a;
+  --surface-elevated: #110e13;
+  --surface-interactive: #18131b;
+
+  --border-hairline: rgba(255, 244, 239, 0.08);
+  --border-hairline-strong: rgba(255, 244, 239, 0.14);
+  --border-accent: rgba(255, 138, 107, 0.34);
+
+  --ink-primary: #fff4ef;
+  --ink-secondary: rgba(255, 244, 239, 0.68);
+  --ink-muted: rgba(255, 244, 239, 0.42);
+  --ink-faint: rgba(255, 244, 239, 0.22);
+
+  --td-50: #fff4ef;
+  --td-100: #ffe6d9;
+  --td-200: #ffc9b7;
+  --td-300: #ffab93;
+  --td-400: #ff8a6b;
+  --td-500: #c85a49;
+  --td-600: #a24c51;
+  --td-700: #7d3e55;
+  --td-800: #582e56;
+  --td-900: #3d1939;
+
+  color-scheme: dark;
+}
+
+*,
+*::before,
+*::after {
+  box-sizing: border-box;
+}
+
+html,
+body,
+#root {
+  height: 100%;
+  width: 100%;
+  margin: 0;
+  padding: 0;
+}
+
+body {
+  font-family: var(--font-sans);
+  background-color: var(--surface-canvas);
+  color: var(--ink-primary);
+  -webkit-font-smoothing: antialiased;
+  -moz-osx-font-smoothing: grayscale;
+  text-rendering: optimizeLegibility;
+  overflow-x: hidden;
+  user-select: none;
+}
+
+::selection {
+  background: rgba(255, 138, 107, 0.24);
+  color: var(--td-50);
+}
+
+/* Precision focus ring for keyboard navigation */
+.frame-focus-ring:focus-visible {
+  outline: none;
+  box-shadow:
+    0 0 0 1px var(--surface-canvas),
+    0 0 0 3px var(--td-400);
+}
+
+/* Static ultra-fine grain overlay (zero animation overhead) */
+.frame-grain-overlay {
+  background-image: radial-gradient(rgba(255, 244, 239, 0.04) 0.5px, transparent 0.5px);
+  background-size: 3px 3px;
+  opacity: 0.25;
+}
+
+/* Primary CTA tactile elevation on dark obsidian */
+.frame-primary-btn {
+  background: linear-gradient(180deg, #fff6f2 0%, #ffe9df 100%);
+  color: #1c0c1a;
+  box-shadow:
+    inset 0 1px 0 rgba(255, 255, 255, 0.9),
+    0 0 0 1px rgba(255, 244, 239, 0.16),
+    0 10px 28px -12px rgba(255, 138, 107, 0.32);
+  transition:
+    transform 150ms cubic-bezier(0.22, 1, 0.36, 1),
+    box-shadow 180ms cubic-bezier(0.22, 1, 0.36, 1),
+    background-color 180ms ease;
+}
+
+.frame-primary-btn:hover:not(:disabled) {
+  background: linear-gradient(180deg, #ffffff 0%, #fff0e8 100%);
+  box-shadow:
+    inset 0 1px 0 rgba(255, 255, 255, 1),
+    0 0 0 1px rgba(255, 171, 147, 0.35),
+    0 12px 32px -10px rgba(255, 138, 107, 0.44);
+}
+
+.frame-primary-btn:active:not(:disabled) {
+  transform: scale(0.985);
+}
+
+/* Ready-state Terracotta Dusk accent button */
+.frame-accent-btn {
+  background: linear-gradient(180deg, #ff9679 0%, #ff8261 100%);
+  color: #190917;
+  box-shadow:
+    inset 0 1px 0 rgba(255, 230, 217, 0.55),
+    0 0 0 1px rgba(255, 138, 107, 0.45),
+    0 10px 30px -10px rgba(255, 138, 107, 0.42);
+  transition:
+    transform 150ms cubic-bezier(0.22, 1, 0.36, 1),
+    box-shadow 180ms cubic-bezier(0.22, 1, 0.36, 1),
+    filter 180ms ease;
+}
+
+.frame-accent-btn:hover:not(:disabled) {
+  filter: brightness(1.05);
+  box-shadow:
+    inset 0 1px 0 rgba(255, 230, 217, 0.72),
+    0 0 0 1px rgba(255, 171, 147, 0.62),
+    0 14px 36px -10px rgba(255, 138, 107, 0.54);
+}
+
+.frame-accent-btn:active:not(:disabled) {
+  transform: scale(0.985);
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .frame-primary-btn,
+  .frame-accent-btn {
+    transition: none;
+  }
+}
