@@ -8,7 +8,6 @@ import {
   PanelLeftClose,
   Plus,
   Search,
-  Settings,
   Sun,
   Trash2,
 } from 'lucide-react'
@@ -44,9 +43,8 @@ export function Sidebar({ onCollapse, className }: SidebarProps) {
     deleteThread,
     selectProject,
     createProject,
-    toggleTheme,
+    setTheme,
     setCommandOpen,
-    setSettingsOpen,
   } = useStudioStore()
 
   const [projectsExpanded, setProjectsExpanded] = useState(true)
@@ -275,44 +273,42 @@ export function Sidebar({ onCollapse, className }: SidebarProps) {
         </div>
       </ScrollArea>
 
-      {/* Whisper-quiet Apple Footer */}
-      <div className="border-t border-sidebar-border px-3 py-2.5">
-        <div className="flex items-center justify-between gap-2 px-1.5 pb-2">
-          <div className="flex items-center gap-2 min-w-0">
-            <span className="size-1.5 rounded-full bg-primary shrink-0" />
-            <span className="truncate font-mono text-[11px] text-muted-foreground">
-              Qwen 3.5-4B · Local
-            </span>
-          </div>
+      {/* Quiet Apple Footer — Light / Dark mode only */}
+      <div className="border-t border-sidebar-border px-3 py-3">
+        <div className="flex items-center gap-2 px-1.5 pb-2.5">
+          <span className="size-1.5 rounded-full bg-primary shrink-0" />
+          <span className="truncate text-[11.5px] font-medium text-muted-foreground">
+            Frame 1 Preview
+          </span>
         </div>
 
-        <div className="flex items-center justify-between gap-1">
+        <div className="grid grid-cols-2 gap-1 rounded-[12px] bg-canvas/70 p-1 border border-border/75">
           <button
             type="button"
-            onClick={toggleTheme}
-            className="flex flex-1 items-center justify-center gap-1.5 rounded-[10px] py-1.5 text-xs text-muted-foreground hover:bg-sidebar-accent hover:text-foreground transition-colors active:scale-[0.98]"
-          >
-            {theme === 'dark' ? (
-              <>
-                <Sun className="h-3.5 w-3.5" />
-                <span>Light</span>
-              </>
-            ) : (
-              <>
-                <Moon className="h-3.5 w-3.5" />
-                <span>Dark</span>
-              </>
+            onClick={() => setTheme('light')}
+            className={cn(
+              'flex items-center justify-center gap-1.5 rounded-[9px] py-1.5 text-xs font-medium transition-all duration-150 active:scale-[0.98]',
+              theme === 'light'
+                ? 'bg-elevated text-foreground shadow-2xs border border-border/80'
+                : 'text-muted-foreground hover:text-foreground border border-transparent',
             )}
+          >
+            <Sun className="h-3.5 w-3.5" />
+            <span>Light</span>
           </button>
 
           <button
             type="button"
-            onClick={() => setSettingsOpen(true)}
-            className="flex h-8 w-8 items-center justify-center rounded-[10px] text-muted-foreground hover:bg-sidebar-accent hover:text-foreground transition-colors active:scale-95"
-            title="Settings"
-            aria-label="Settings"
+            onClick={() => setTheme('dark')}
+            className={cn(
+              'flex items-center justify-center gap-1.5 rounded-[9px] py-1.5 text-xs font-medium transition-all duration-150 active:scale-[0.98]',
+              theme === 'dark'
+                ? 'bg-elevated text-foreground shadow-2xs border border-border/80'
+                : 'text-muted-foreground hover:text-foreground border border-transparent',
+            )}
           >
-            <Settings className="h-3.5 w-3.5" />
+            <Moon className="h-3.5 w-3.5" />
+            <span>Dark</span>
           </button>
         </div>
       </div>

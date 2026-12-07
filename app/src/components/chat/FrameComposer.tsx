@@ -1,4 +1,4 @@
-import { useState } from 'react'
+import { useRef, useState } from 'react'
 import { AuiIf, ComposerPrimitive } from '@assistant-ui/react'
 import {
   ArrowUp,
@@ -26,13 +26,19 @@ import {
 } from '@/components/ui/popover'
 
 const MODE_OPTIONS: { id: PromptMode; label: string; hint: string }[] = [
-  { id: 'auto', label: 'Auto', hint: 'Adapts between Discovery, Critique & Blueprint' },
-  { id: 'discovery', label: 'Discovery', hint: 'Ask structured architectural decision cards' },
-  { id: 'critique', label: 'Critique', hint: 'Audit UI/UX against 65 anti-patterns' },
-  { id: 'blueprint', label: 'Blueprint', hint: 'Compile full A–Z handoff immediately' },
+  { id: 'auto', label: 'Auto', hint: 'Adapts naturally to your request' },
+  { id: 'discovery', label: 'Discovery', hint: 'Clarify key product decisions first' },
+  { id: 'critique', label: 'Critique', hint: 'Review an interface and simplify it' },
+  { id: 'blueprint', label: 'Blueprint', hint: 'Write the complete handoff spec now' },
 ]
 
-function ProviderMark({ family, className }: { family: ModelFamilyId; className?: string }) {
+function ProviderMark({
+  family,
+  className,
+}: {
+  family: ModelFamilyId
+  className?: string
+}) {
   if (family === 'anthropic_claude_5') return <ClaudeLogo className={className} />
   if (family === 'google_gemini') return <GeminiLogo className={className} />
   return <OpenAILogo className={className} />
@@ -53,26 +59,43 @@ export function FrameComposer({ centered = false }: FrameComposerProps) {
   const [modelPopoverOpen, setModelPopoverOpen] = useState(false)
   const [modePopoverOpen, setModePopoverOpen] = useState(false)
   const [attachedFile, setAttachedFile] = useState<string | null>(null)
+  const fileInputRef = useRef<HTMLInputElement>(null)
 
   const currentModel = getTargetModel(selectedTargetModel)
+
+  const handleFileChange = (e: React.ChangeEvent<HTMLInputElement>) => {
+    const file = e.target.files?.[0]
+    if (file) {
+      setAttachedFile(file.name)
+    }
+    e.target.value = ''
+  }
 
   return (
     <ComposerPrimitive.Root
       className={cn(
-        'apple-composer group relative w-full rounded-[26px] border border-border/90 transition-colors duration-150',
+        'apple-composer group relative w-full rounded-[24px] border border-border/90 transition-[border-color,box-shadow] duration-200',
         'focus-within:border-primary/45',
-        centered ? 'max-w-[660px]' : 'max-w-[740px] mx-auto'
+        centered ? 'max-w-[660px]' : 'max-w-[740px] mx-auto',
       )}
     >
+      <input
+        ref={fileInputRef}
+        type="file"
+        onChange={handleFileChange}
+        className="hidden"
+        aria-hidden="true"
+      />
+
       {attachedFile && (
         <div className="px-4 pt-3.5">
-          <span className="inline-flex items-center gap-1.5 rounded-full border border-border bg-canvas/75 px-3 py-1 font-mono text-[11px] text-foreground">
+          <span className="inline-flex items-center gap-1.5 rounded-full border border-border bg-canvas/80 px-3 py-1 text-[12px] text-foreground">
             <Paperclip className="h-3 w-3 text-primary" />
-            <span>{attachedFile}</span>
+            <span className="max-w-[220px] truncate">{attachedFile}</span>
             <button
               type="button"
               onClick={() => setAttachedFile(null)}
-              className="ml-0.5 text-muted-foreground hover:text-foreground"
+              className="ml-0.5 text-muted-foreground hover:text-foreground transition-colors"
               aria-label="Remove attachment"
             >
               <X className="h-3 w-3" />
@@ -81,43 +104,51 @@ export function FrameComposer({ centered = false }: FrameComposerProps) {
         </div>
       )}
 
-      <div className="px-5 pt-4 pb-2.5">
+      <div className="px-4 sm:px-5 pt-3.5 sm:pt-4 pb-2">
         <ComposerPrimitive.Input
           rows={centered ? 2 : 1}
-          placeholder="What would you like to frame?"
+          placeholder="Describe what you want to design or build..."
           className="max-h-48 w-full resize-none bg-transparent text-[15px] leading-relaxed text-foreground placeholder:text-muted-foreground/65 focus:outline-none"
         />
       </div>
 
-      <div className="flex items-center justify-between gap-2 px-3.5 pb-3 pt-1">
-        <div className="flex flex-wrap items-center gap-1">
-          {/* Target Coding Model Selector with Official Provider Logos */}
+      <div className="flex items-center justify-between gap-2 px-3 sm:px-3.5 pb-2.5 sm:pb-3 pt-1">
+        <div className="flex items-center gap-1 min-w-0">
+          {/* Target Coding Model Selector */}
           <Popover open={modelPopoverOpen} onOpenChange={setModelPopoverOpen}>
             <PopoverTrigger
               className={cn(
-                'inline-flex items-center gap-2 rounded-full border border-border/80 bg-canvas/60 px-3 py-1.5 text-xs font-medium text-foreground',
-                'hover:bg-hover active:scale-[0.98] transition-all duration-150 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring'
+                'inline-flex items-center gap-1.5 sm:gap-2 rounded-full border border-border/80 bg-canvas/65 px-2.5 sm:px-3 py-1.5 text-xs font-medium text-foreground',
+                'hover:bg-hover active:scale-[0.98] transition-all duration-150 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring',
               )}
             >
-              <ProviderMark family={currentModel.family} className="size-3.5 shrink-0" />
-              <span className="truncate max-w-[140px]">{currentModel.name}</span>
-              <ChevronDown className="h-3 w-3 text-muted-foreground" />
+              <ProviderMark
+                family={currentModel.family}
+                className="size-3.5 shrink-0"
+              />
+              <span className="truncate max-w-[110px] sm:max-w-[150px]">{currentModel.name}</span>
+              <ChevronDown className="h-3 w-3 text-muted-foreground shrink-0" />
             </PopoverTrigger>
             <PopoverContent
               align="start"
               sideOffset={10}
-              className="w-[320px] rounded-[20px] p-2 bg-popover/95 backdrop-blur-2xl border-border"
+              className="w-[min(288px,calc(100vw-2rem))] rounded-[20px] p-2 bg-popover/95 backdrop-blur-2xl border-border shadow-lg"
             >
               <div className="px-2.5 py-1.5 text-[11px] font-medium text-muted-foreground">
-                Target Coding Model
+                Target model
               </div>
-              <div className="max-h-[300px] overflow-y-auto space-y-2.5 pr-0.5">
+              <div className="max-h-[320px] overflow-y-auto space-y-3 pr-0.5">
                 {MODEL_FAMILIES.map((family) => {
-                  const models = TARGET_MODELS.filter((m) => m.family === family.id)
+                  const models = TARGET_MODELS.filter(
+                    (m) => m.family === family.id,
+                  )
                   return (
                     <div key={family.id}>
-                      <div className="flex items-center gap-1.5 px-2.5 pb-1 text-[10px] font-medium uppercase tracking-wider text-muted-foreground/75">
-                        <ProviderMark family={family.id} className="size-3 shrink-0" />
+                      <div className="flex items-center gap-1.5 px-2.5 pb-1 text-[11px] font-medium text-muted-foreground/80">
+                        <ProviderMark
+                          family={family.id}
+                          className="size-3 shrink-0"
+                        />
                         <span>{family.label}</span>
                       </div>
                       <div className="space-y-0.5">
@@ -132,21 +163,23 @@ export function FrameComposer({ centered = false }: FrameComposerProps) {
                                 setModelPopoverOpen(false)
                               }}
                               className={cn(
-                                'flex w-full items-start justify-between gap-2 rounded-[12px] px-2.5 py-2 text-left transition-colors',
+                                'flex w-full items-center justify-between gap-2 rounded-[12px] px-2.5 py-2 text-left transition-colors',
                                 active
                                   ? 'bg-accent text-foreground'
-                                  : 'text-muted-foreground hover:bg-hover hover:text-foreground'
+                                  : 'text-muted-foreground hover:bg-hover hover:text-foreground',
                               )}
                             >
                               <div className="min-w-0">
-                                <div className="text-xs font-medium text-foreground">
+                                <div className="text-[12.5px] font-medium text-foreground">
                                   {m.name}
                                 </div>
                                 <div className="truncate text-[11px] text-muted-foreground">
                                   {m.style}
                                 </div>
                               </div>
-                              {active && <Check className="mt-0.5 h-3.5 w-3.5 shrink-0 text-primary" />}
+                              {active && (
+                                <Check className="h-3.5 w-3.5 shrink-0 text-primary" />
+                              )}
                             </button>
                           )
                         })}
@@ -163,16 +196,18 @@ export function FrameComposer({ centered = false }: FrameComposerProps) {
             <PopoverTrigger
               className={cn(
                 'inline-flex items-center gap-1.5 rounded-full px-3 py-1.5 text-xs text-muted-foreground',
-                'hover:bg-hover hover:text-foreground active:scale-[0.98] transition-all duration-150'
+                'hover:bg-hover hover:text-foreground active:scale-[0.98] transition-all duration-150',
               )}
             >
               <SlidersHorizontal className="h-3.5 w-3.5" />
-              <span>{MODE_OPTIONS.find((o) => o.id === promptMode)?.label}</span>
+              <span>
+                {MODE_OPTIONS.find((o) => o.id === promptMode)?.label}
+              </span>
             </PopoverTrigger>
             <PopoverContent
               align="start"
               sideOffset={10}
-              className="w-[260px] rounded-[20px] p-1.5 bg-popover/95 backdrop-blur-2xl border-border"
+              className="w-[248px] rounded-[20px] p-1.5 bg-popover/95 backdrop-blur-2xl border-border shadow-lg"
             >
               {MODE_OPTIONS.map((opt) => {
                 const active = opt.id === promptMode
@@ -188,14 +223,20 @@ export function FrameComposer({ centered = false }: FrameComposerProps) {
                       'flex w-full items-start justify-between gap-2 rounded-[12px] px-3 py-2 text-left transition-colors',
                       active
                         ? 'bg-accent text-foreground'
-                        : 'hover:bg-hover text-muted-foreground hover:text-foreground'
+                        : 'hover:bg-hover text-muted-foreground hover:text-foreground',
                     )}
                   >
                     <div>
-                      <div className="text-xs font-medium text-foreground">{opt.label}</div>
-                      <div className="text-[11px] text-muted-foreground">{opt.hint}</div>
+                      <div className="text-xs font-medium text-foreground">
+                        {opt.label}
+                      </div>
+                      <div className="text-[11px] text-muted-foreground">
+                        {opt.hint}
+                      </div>
                     </div>
-                    {active && <Check className="mt-0.5 h-3.5 w-3.5 shrink-0 text-primary" />}
+                    {active && (
+                      <Check className="mt-0.5 h-3.5 w-3.5 shrink-0 text-primary" />
+                    )}
                   </button>
                 )
               })}
@@ -204,13 +245,9 @@ export function FrameComposer({ centered = false }: FrameComposerProps) {
 
           <button
             type="button"
-            onClick={() =>
-              setAttachedFile((prev) =>
-                prev ? null : 'design-reference.fig'
-              )
-            }
-            title="Attach reference"
-            aria-label="Attach reference"
+            onClick={() => fileInputRef.current?.click()}
+            title="Attach file"
+            aria-label="Attach file"
             className="flex h-8 w-8 items-center justify-center rounded-full text-muted-foreground hover:bg-hover hover:text-foreground active:scale-95 transition-all"
           >
             <Paperclip className="h-3.5 w-3.5" />
@@ -224,8 +261,8 @@ export function FrameComposer({ centered = false }: FrameComposerProps) {
               aria-label="Send prompt"
               className={cn(
                 'flex h-8 w-8 items-center justify-center rounded-full bg-primary text-primary-foreground',
-                'hover:opacity-95 active:scale-[0.94] transition-all duration-150',
-                'disabled:opacity-25 disabled:pointer-events-none'
+                'hover:opacity-92 active:scale-[0.94] transition-all duration-150',
+                'disabled:opacity-25 disabled:pointer-events-none',
               )}
             >
               <ArrowUp className="h-4 w-4 stroke-[2.25]" />

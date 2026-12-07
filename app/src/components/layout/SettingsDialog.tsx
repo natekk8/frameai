@@ -1,4 +1,4 @@
-import { Cpu, Moon, RotateCcw, Sun } from 'lucide-react'
+import { Moon, RotateCcw, Sun } from 'lucide-react'
 import {
   Dialog,
   DialogContent,
@@ -23,37 +23,39 @@ export function SettingsDialog() {
 
   return (
     <Dialog open={settingsOpen} onOpenChange={setSettingsOpen}>
-      <DialogContent className="sm:max-w-[460px] bg-surface border-border">
+      <DialogContent className="sm:max-w-[440px] rounded-[24px] bg-surface border-border">
         <DialogHeader>
           <DialogTitle className="font-display text-xl font-medium">
-            Frame Studio Settings
+            Settings
           </DialogTitle>
           <DialogDescription>
-            Configure your local WebGPU runtime, appearance, and default target coding model.
+            Customize appearance, target model, and local runtime preferences.
           </DialogDescription>
         </DialogHeader>
 
         <div className="mt-3 space-y-5">
-          {/* Theme */}
+          {/* Appearance */}
           <div>
-            <label className="text-xs font-medium uppercase tracking-wider text-muted-foreground block mb-2">
-              Surface Theme
+            <label className="text-xs font-medium text-muted-foreground block mb-2">
+              Appearance
             </label>
             <div className="grid grid-cols-2 gap-2">
               <button
                 type="button"
                 onClick={() => setTheme('dark')}
                 className={cn(
-                  'flex items-center gap-2.5 rounded-xl border p-3 text-left text-xs transition-colors',
+                  'flex items-center gap-2.5 rounded-2xl border p-3 text-left text-xs transition-all duration-150 active:scale-[0.985]',
                   theme === 'dark'
-                    ? 'border-primary/50 bg-accent text-foreground'
-                    : 'border-border bg-canvas/60 text-muted-foreground hover:text-foreground'
+                    ? 'border-primary/45 bg-accent/80 text-foreground'
+                    : 'border-border bg-canvas/55 text-muted-foreground hover:text-foreground',
                 )}
               >
                 <Moon className="h-4 w-4 text-primary" />
                 <div>
-                  <div className="font-medium text-foreground">Obsidian Dusk</div>
-                  <div className="text-[11px] text-muted-foreground">8.0:1 AAA Accent</div>
+                  <div className="font-medium text-foreground">Dark</div>
+                  <div className="text-[11px] text-muted-foreground">
+                    Warm charcoal
+                  </div>
                 </div>
               </button>
 
@@ -61,16 +63,18 @@ export function SettingsDialog() {
                 type="button"
                 onClick={() => setTheme('light')}
                 className={cn(
-                  'flex items-center gap-2.5 rounded-xl border p-3 text-left text-xs transition-colors',
+                  'flex items-center gap-2.5 rounded-2xl border p-3 text-left text-xs transition-all duration-150 active:scale-[0.985]',
                   theme === 'light'
-                    ? 'border-primary/50 bg-accent text-foreground'
-                    : 'border-border bg-canvas/60 text-muted-foreground hover:text-foreground'
+                    ? 'border-primary/45 bg-accent/80 text-foreground'
+                    : 'border-border bg-canvas/55 text-muted-foreground hover:text-foreground',
                 )}
               >
                 <Sun className="h-4 w-4 text-primary" />
                 <div>
-                  <div className="font-medium text-foreground">Warm Paper</div>
-                  <div className="text-[11px] text-muted-foreground">Editorial Light</div>
+                  <div className="font-medium text-foreground">Light</div>
+                  <div className="text-[11px] text-muted-foreground">
+                    Warm paper
+                  </div>
                 </div>
               </button>
             </div>
@@ -78,8 +82,8 @@ export function SettingsDialog() {
 
           {/* Default target model */}
           <div>
-            <label className="text-xs font-medium uppercase tracking-wider text-muted-foreground block mb-2">
-              Default Target Coding Model
+            <label className="text-xs font-medium text-muted-foreground block mb-2">
+              Default target model
             </label>
             <select
               value={selectedTargetModel}
@@ -95,25 +99,24 @@ export function SettingsDialog() {
           </div>
 
           {/* Local runtime info */}
-          <div className="rounded-xl border border-border bg-canvas/70 p-3.5">
+          <div className="rounded-2xl border border-border bg-canvas/60 p-4">
             <div className="flex items-center justify-between">
               <div className="flex items-center gap-2 text-xs font-medium text-foreground">
-                <Cpu className="h-4 w-4 text-primary" />
-                <span>Local Engine (Simulated)</span>
+                <span className="size-2 rounded-full bg-primary" />
+                <span>Frame 1 Preview</span>
               </div>
-              <span className="font-mono text-[10px] text-primary">WebGPU Ready</span>
+              <span className="text-[11px] text-muted-foreground">Local</span>
             </div>
-            <p className="mt-1.5 text-[11px] text-muted-foreground leading-relaxed">
-              Running <span className="font-mono text-foreground/85">Qwen3.5-4B-Frame-q4f16.onnx</span> mock adapter.
-              Ready for direct 1-file swap with <span className="font-mono">onnxruntime-web</span> / WebGPU.
+            <p className="mt-1.5 text-xs text-muted-foreground leading-relaxed">
+              Running locally in your workspace with tailored prompt adapters for Claude, Gemini, and ChatGPT.
             </p>
             <button
               type="button"
               onClick={replayOnboarding}
-              className="mt-3 inline-flex items-center gap-1.5 rounded-lg border border-border bg-elevated px-3 py-1.5 text-xs font-medium text-foreground hover:bg-hover transition-colors"
+              className="mt-3 inline-flex items-center gap-1.5 rounded-full border border-border bg-elevated px-3.5 py-1.5 text-xs font-medium text-foreground hover:bg-hover active:scale-[0.98] transition-all"
             >
               <RotateCcw className="h-3.5 w-3.5 text-primary" />
-              <span>Replay WebGPU Onboarding</span>
+              <span>Replay setup</span>
             </button>
           </div>
         </div>

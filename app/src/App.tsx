@@ -1,4 +1,4 @@
-import { useMemo, useRef } from 'react'
+import { useEffect, useMemo, useRef } from 'react'
 import { AnimatePresence, motion } from 'motion/react'
 import { AssistantRuntimeProvider, useLocalRuntime } from '@assistant-ui/react'
 import { TooltipProvider } from '@/components/ui/tooltip'
@@ -8,7 +8,6 @@ import { createFrameMockAdapter } from '@/lib/frameMockAdapter'
 import { OnboardingScreen } from '@/components/onboarding/OnboardingScreen'
 import { Sidebar } from '@/components/layout/Sidebar'
 import { CommandPalette } from '@/components/layout/CommandPalette'
-import { SettingsDialog } from '@/components/layout/SettingsDialog'
 import { FrameThread } from '@/components/chat/FrameThread'
 import { BlueprintPanel } from '@/components/chat/BlueprintPanel'
 
@@ -16,8 +15,11 @@ function ThreadRuntimeHost({ threadId }: { threadId: string }) {
   const { selectedTargetModel, promptMode } = useStudioStore()
   const modelRef = useRef(selectedTargetModel)
   const modeRef = useRef(promptMode)
-  modelRef.current = selectedTargetModel
-  modeRef.current = promptMode
+
+  useEffect(() => {
+    modelRef.current = selectedTargetModel
+    modeRef.current = promptMode
+  }, [selectedTargetModel, promptMode])
 
   const adapter = useMemo(
     () =>
@@ -25,7 +27,7 @@ function ThreadRuntimeHost({ threadId }: { threadId: string }) {
         getTargetModelId: () => modelRef.current,
         getPromptMode: () => modeRef.current,
       }),
-    []
+    [],
   )
 
   const runtime = useLocalRuntime(adapter)
@@ -58,8 +60,8 @@ function FrameStudioApp() {
           key="onboarding"
           initial={{ opacity: 0 }}
           animate={{ opacity: 1 }}
-          exit={{ opacity: 0, scale: 0.99 }}
-          transition={{ duration: 0.28, ease: [0.22, 1, 0.36, 1] }}
+          exit={{ opacity: 0, scale: 0.992 }}
+          transition={{ duration: 0.18, ease: [0.22, 1, 0.36, 1] }}
           className="h-full w-full"
         >
           <OnboardingScreen
@@ -72,7 +74,7 @@ function FrameStudioApp() {
           key="studio"
           initial={{ opacity: 0 }}
           animate={{ opacity: 1 }}
-          transition={{ duration: 0.32, ease: [0.22, 1, 0.36, 1] }}
+          transition={{ duration: 0.22, ease: [0.22, 1, 0.36, 1] }}
           className="flex h-full w-full overflow-hidden bg-canvas"
         >
           {/* Desktop Collapsible Left Sidebar */}
@@ -135,7 +137,6 @@ function FrameStudioApp() {
 
           {/* Global Studio Overlays */}
           <CommandPalette />
-          <SettingsDialog />
         </motion.div>
       )}
     </AnimatePresence>

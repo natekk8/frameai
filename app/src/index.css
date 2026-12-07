@@ -77,73 +77,73 @@
   --terracotta-dusk-800: #5B2E56;
   --terracotta-dusk-900: #3D1939;
 
-  /* Warm Paper Light Mode */
-  --canvas: #FAF8F5;
-  --surface: #F3EFEA;
+  /* Warm Paper Light Mode — Claude × Apple Editorial */
+  --canvas: #FAF8F4;
+  --surface: #F3EFE9;
   --elevated: #FFFFFF;
   --hover-surface: #EAE4DC;
-  --background: #FAF8F5;
-  --foreground: #191615;
+  --background: #FAF8F4;
+  --foreground: #1C1917;
   --card: #FFFFFF;
-  --card-foreground: #191615;
+  --card-foreground: #1C1917;
   --popover: #FFFFFF;
-  --popover-foreground: #191615;
-  --primary: #C85A49;
-  --primary-foreground: #FFF4EF;
-  --secondary: #EFEAE4;
-  --secondary-foreground: #2A2523;
-  --muted: #EFEAE4;
-  --muted-foreground: #6B625D;
-  --accent: rgba(200, 90, 73, 0.1);
-  --accent-foreground: #A24C51;
+  --popover-foreground: #1C1917;
+  --primary: #C96442;
+  --primary-foreground: #FFF9F6;
+  --secondary: #EFEAE2;
+  --secondary-foreground: #2C2724;
+  --muted: #EFEAE2;
+  --muted-foreground: #6E675F;
+  --accent: rgba(201, 100, 66, 0.1);
+  --accent-foreground: #A64C30;
   --destructive: #B9382C;
-  --destructive-foreground: #FFF4EF;
-  --border: rgba(25, 22, 21, 0.09);
-  --input: rgba(25, 22, 21, 0.13);
-  --ring: rgba(200, 90, 73, 0.45);
-  --sidebar: #F3EFEA;
-  --sidebar-foreground: #191615;
-  --sidebar-primary: #C85A49;
-  --sidebar-primary-foreground: #FFF4EF;
+  --destructive-foreground: #FFF9F6;
+  --border: rgba(28, 25, 23, 0.085);
+  --input: rgba(28, 25, 23, 0.12);
+  --ring: rgba(201, 100, 66, 0.35);
+  --sidebar: #F4F0EA;
+  --sidebar-foreground: #1C1917;
+  --sidebar-primary: #C96442;
+  --sidebar-primary-foreground: #FFF9F6;
   --sidebar-accent: #EAE4DC;
-  --sidebar-accent-foreground: #191615;
-  --sidebar-border: rgba(25, 22, 21, 0.08);
-  --sidebar-ring: rgba(200, 90, 73, 0.45);
+  --sidebar-accent-foreground: #1C1917;
+  --sidebar-border: rgba(28, 25, 23, 0.075);
+  --sidebar-ring: rgba(201, 100, 66, 0.35);
 }
 
 .dark {
-  /* Obsidian Dark-First Studio Hierarchy (ΔL ≈ 0.04 steps) */
-  --canvas: #0B0B0D;
-  --surface: #111114;
-  --elevated: #17171B;
-  --hover-surface: #1F1F25;
-  --background: #0B0B0D;
-  --foreground: #F4F2F0;
-  --card: #141418;
-  --card-foreground: #F4F2F0;
-  --popover: #16161B;
-  --popover-foreground: #F4F2F0;
-  --primary: #FF8A6B;
-  --primary-foreground: #160C09;
-  --secondary: #1B1B20;
-  --secondary-foreground: #E5E1DD;
-  --muted: #18181D;
-  --muted-foreground: #96928E;
-  --accent: rgba(255, 138, 107, 0.12);
-  --accent-foreground: #FFC9B7;
+  /* Warm Charcoal Dark Mode — Claude × Apple Restraint */
+  --canvas: #141312;
+  --surface: #1B1A18;
+  --elevated: #22201E;
+  --hover-surface: #2B2926;
+  --background: #141312;
+  --foreground: #F2EEE9;
+  --card: #1C1B19;
+  --card-foreground: #F2EEE9;
+  --popover: #1F1E1C;
+  --popover-foreground: #F2EEE9;
+  --primary: #E27D60;
+  --primary-foreground: #180E0B;
+  --secondary: #252320;
+  --secondary-foreground: #E5E0D9;
+  --muted: #211F1D;
+  --muted-foreground: #9A948C;
+  --accent: rgba(226, 125, 96, 0.13);
+  --accent-foreground: #F6B9A6;
   --destructive: #E55B4F;
-  --destructive-foreground: #FFF4EF;
-  --border: rgba(255, 255, 255, 0.08);
-  --input: rgba(255, 255, 255, 0.11);
-  --ring: rgba(255, 138, 107, 0.45);
-  --sidebar: #111114;
-  --sidebar-foreground: #F4F2F0;
-  --sidebar-primary: #FF8A6B;
-  --sidebar-primary-foreground: #160C09;
-  --sidebar-accent: #1C1C22;
-  --sidebar-accent-foreground: #F4F2F0;
-  --sidebar-border: rgba(255, 255, 255, 0.07);
-  --sidebar-ring: rgba(255, 138, 107, 0.45);
+  --destructive-foreground: #FFF9F6;
+  --border: rgba(255, 248, 240, 0.08);
+  --input: rgba(255, 248, 240, 0.11);
+  --ring: rgba(226, 125, 96, 0.4);
+  --sidebar: #181715;
+  --sidebar-foreground: #F2EEE9;
+  --sidebar-primary: #E27D60;
+  --sidebar-primary-foreground: #180E0B;
+  --sidebar-accent: #242220;
+  --sidebar-accent-foreground: #F2EEE9;
+  --sidebar-border: rgba(255, 248, 240, 0.065);
+  --sidebar-ring: rgba(226, 125, 96, 0.4);
 }
 
 @layer base {
@@ -160,14 +160,15 @@
     color: var(--foreground);
     -webkit-font-smoothing: antialiased;
     -moz-osx-font-smoothing: grayscale;
+    text-rendering: optimizeLegibility;
   }
 }
 
-/* Brand Wordmark — Sentient Medium 500, -0.05em tracking */
+/* Brand Wordmark — Sentient Medium 500, refined editorial tracking */
 .logo-frame {
   font-family: var(--font-display);
   font-weight: 500;
-  letter-spacing: -0.05em;
+  letter-spacing: -0.045em;
 }
 
 .font-display {
@@ -189,43 +190,49 @@
 }
 
 ::-webkit-scrollbar-thumb {
-  background: rgba(150, 146, 142, 0.2);
+  background: rgba(154, 148, 140, 0.18);
   border-radius: 999px;
 }
 
 ::-webkit-scrollbar-thumb:hover {
-  background: rgba(150, 146, 142, 0.36);
+  background: rgba(154, 148, 140, 0.34);
 }
 
 /* Apple-grade Specular Surfaces & Translucent Chrome */
 .apple-glass {
-  background: color-mix(in srgb, var(--surface) 78%, transparent);
-  backdrop-filter: blur(28px) saturate(160%);
-  -webkit-backdrop-filter: blur(28px) saturate(160%);
+  background: color-mix(in srgb, var(--surface) 84%, transparent);
+  backdrop-filter: blur(28px) saturate(150%);
+  -webkit-backdrop-filter: blur(28px) saturate(150%);
   box-shadow:
-    inset 0 1px 0 0 rgba(255, 255, 255, 0.06),
-    0 18px 48px -24px rgba(0, 0, 0, 0.55);
+    inset 0 1px 0 0 rgba(255, 250, 245, 0.06),
+    0 24px 64px -28px rgba(0, 0, 0, 0.52),
+    0 2px 10px -2px rgba(0, 0, 0, 0.25);
 }
 
 :root:not(.dark) .apple-glass {
+  background: color-mix(in srgb, var(--elevated) 92%, transparent);
   box-shadow:
-    inset 0 1px 0 0 rgba(255, 255, 255, 0.85),
-    0 14px 36px -20px rgba(25, 22, 21, 0.14);
+    inset 0 1px 0 0 rgba(255, 255, 255, 0.95),
+    0 20px 52px -24px rgba(28, 25, 23, 0.12),
+    0 1px 3px rgba(28, 25, 23, 0.04);
 }
 
 .apple-composer {
-  background: color-mix(in srgb, var(--elevated) 88%, transparent);
-  backdrop-filter: blur(24px) saturate(150%);
-  -webkit-backdrop-filter: blur(24px) saturate(150%);
+  background: color-mix(in srgb, var(--elevated) 92%, transparent);
+  backdrop-filter: blur(20px) saturate(140%);
+  -webkit-backdrop-filter: blur(20px) saturate(140%);
   box-shadow:
-    inset 0 1px 0 0 rgba(255, 255, 255, 0.06),
-    0 12px 32px -16px rgba(0, 0, 0, 0.5);
+    inset 0 1px 0 0 rgba(255, 250, 245, 0.055),
+    0 10px 30px -16px rgba(0, 0, 0, 0.42),
+    0 1px 2px rgba(0, 0, 0, 0.2);
 }
 
 :root:not(.dark) .apple-composer {
+  background: var(--elevated);
   box-shadow:
-    inset 0 1px 0 0 rgba(255, 255, 255, 0.9),
-    0 10px 28px -14px rgba(25, 22, 21, 0.1);
+    inset 0 1px 0 0 rgba(255, 255, 255, 1),
+    0 8px 28px -12px rgba(28, 25, 23, 0.08),
+    0 1px 3px rgba(28, 25, 23, 0.04);
 }
 
 /* Editorial Markdown Prose inside Chat & Blueprint */

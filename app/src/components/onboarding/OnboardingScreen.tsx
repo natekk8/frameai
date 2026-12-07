@@ -1,9 +1,13 @@
 import { useEffect, useState } from 'react'
 import { AnimatePresence, motion } from 'motion/react'
-import { ArrowRight } from 'lucide-react'
-import { MODEL_FAMILIES, TARGET_MODELS, type ModelFamilyId } from '@/lib/adapters'
+import { ArrowRight, Check } from 'lucide-react'
+import {
+  MODEL_FAMILIES,
+  TARGET_MODELS,
+  getTargetModel,
+  type ModelFamilyId,
+} from '@/lib/adapters'
 import { VoiceOrb } from '@/components/voice'
-import { JobProgress, type JobStage } from '@/components/job-progress'
 import { ClaudeLogo, GeminiLogo, OpenAILogo } from '@/components/logos'
 import { cn } from '@/lib/utils'
 
@@ -12,40 +16,35 @@ interface OnboardingScreenProps {
   onComplete: (chosenModel: string) => void
 }
 
-const TOTAL_GB = 2.42
+const SETUP_STEPS = [
+  'Preparing Frame 1 Preview',
+  'Calibrating model adapter',
+  'Warming local workspace',
+] as const
 
-const DOWNLOAD_STAGES: readonly JobStage[] = [
-  {
-    name: 'Detect WebGPU & FP16',
-    weight: 15,
-    description: 'Verifying local GPU compute pipelines',
-  },
-  {
-    name: 'Download Qwen 3.5-4B (q4f16)',
-    weight: 70,
-    description: 'Streaming quantized model shards into browser cache',
-  },
-  {
-    name: 'Compile Shaders & Warm Cache',
-    weight: 15,
-    description: 'Preparing instant local inference',
-  },
-]
-
-function FamilyIcon({ family, className }: { family: ModelFamilyId; className?: string }) {
+function FamilyIcon({
+  family,
+  className,
+}: {
+  family: ModelFamilyId
+  className?: string
+}) {
   if (family === 'anthropic_claude_5') return <ClaudeLogo className={className} />
   if (family === 'google_gemini') return <GeminiLogo className={className} />
   return <OpenAILogo className={className} />
 }
 
-export function OnboardingScreen({ initialModel, onComplete }: OnboardingScreenProps) {
-  const [step, setStep] = useState<'welcome' | 'downloading'>('welcome')
-  const [selectedFamily, setSelectedFamily] = useState<ModelFamilyId>('anthropic_claude_5')
-  const [selectedModel, setSelectedModel] = useState<string>(initialModel)
-
+export function OnboardingScreen({
+  initialModel,
+  onComplete,
+}: OnboardingScreenProps) {
+  const resolvedInitial = getTargetModel(initialModel)
+  const [step, setStep] = useState<'welcome' | 'preparing'>('welcome')
+  const [selectedFamily, setSelectedFamily] = useState<ModelFamilyId>(
+    resolvedInitial.family,
+  )
+  const [selectedModel, setSelectedModel] = useState<string>(resolvedInitial.id)
   const [progress, setProgress] = useState(0)
-  const [speedMb, setSpeedMb] = useState(142.0)
-  const [elapsedMs, setElapsedMs] = useState(0)
 
   const familyModels = TARGET_MODELS.filter((m) => m.family === selectedFamily)
 
@@ -55,91 +54,76 @@ export function OnboardingScreen({ initialModel, onComplete }: OnboardingScreenP
     if (first) setSelectedModel(first.id)
   }
 
-  useEffect(() => {
-    if (step !== 'downloading') return
+  const startPreparation = () => {
     setProgress(0)
-    setElapsedMs(0)
+    setStep('preparing')
+  }
+
+  useEffect(() => {
+    if (step !== 'preparing') return
 
     const startTime = performance.now()
-    const totalDuration = 4200
+    const totalDuration = 2600
     let rafId = 0
+    let finishTimeout = 0
 
     const tick = (now: number) => {
       const elapsed = now - startTime
       const ratio = Math.min(1, elapsed / totalDuration)
-      const eased =
-        ratio < 0.14
-          ? ratio * 0.85
-          : ratio < 0.86
-            ? 0.12 + ((ratio - 0.14) / 0.72) * 0.78
-            : 0.9 + ((ratio - 0.86) / 0.14) * 0.1
-
+      const eased = 1 - Math.pow(1 - ratio, 2.4)
       setProgress(Math.min(100, eased * 100))
-      setElapsedMs(elapsed)
-      setSpeedMb(128 + Math.sin(elapsed / 250) * 24)
 
       if (ratio < 1) {
         rafId = requestAnimationFrame(tick)
       } else {
-        window.setTimeout(() => onComplete(selectedModel), 420)
+        finishTimeout = window.setTimeout(() => onComplete(selectedModel), 320)
       }
     }
 
     rafId = requestAnimationFrame(tick)
-    return () => cancelAnimationFrame(rafId)
+    return () => {
+      cancelAnimationFrame(rafId)
+      window.clearTimeout(finishTimeout)
+    }
   }, [step, selectedModel, onComplete])
 
-  const stageIndex = progress < 15 ? 0 : progress < 90 ? 1 : 2
-  const stageProgress =
-    stageIndex === 0
-      ? progress / 15
-      : stageIndex === 1
-        ? (progress - 15) / 75
-        : (progress - 90) / 10
-
-  const downloadedGb = ((progress / 100) * TOTAL_GB).toFixed(2)
-  const etaSeconds = Math.max(0, Math.ceil(((100 - progress) / 100) * 4))
+  const activeStageIndex = progress < 38 ? 0 : progress < 78 ? 1 : 2
+  const chosenModelObj = getTargetModel(selectedModel)
 
   return (
-    <div className="relative flex min-h-full w-full items-center justify-center overflow-hidden bg-canvas px-5 py-12">
-      {/* Whisper-quiet ambient depth */}
-      <div
-        aria-hidden="true"
-        className="pointer-events-none absolute top-1/2 left-1/2 -translate-x-1/2 -translate-y-1/2 h-[640px] w-[640px] rounded-full opacity-[0.14]"
-        style={{
-          background:
-            'radial-gradient(circle, rgba(255, 138, 107, 0.45) 0%, rgba(125, 62, 85, 0.12) 48%, transparent 72%)',
-        }}
-      />
-
-      <div className="relative z-10 w-full max-w-[520px]">
+    <div className="relative flex min-h-full w-full items-center justify-center overflow-y-auto bg-canvas px-4 py-8 sm:px-6 sm:py-12">
+      <div className="relative z-10 w-full max-w-[464px]">
         <AnimatePresence mode="wait">
           {step === 'welcome' ? (
             <motion.div
               key="welcome"
-              initial={{ opacity: 0, y: 14, scale: 0.985 }}
+              initial={{ opacity: 0, y: 12, scale: 0.988 }}
               animate={{ opacity: 1, y: 0, scale: 1 }}
-              exit={{ opacity: 0, y: -10, scale: 0.985 }}
-              transition={{ type: 'spring', bounce: 0, duration: 0.42 }}
-              className="apple-glass rounded-[28px] border border-border/80 p-8 sm:p-10"
+              exit={{ opacity: 0, y: -8, scale: 0.988 }}
+              transition={{ duration: 0.34, ease: [0.22, 1, 0.36, 1] }}
+              className="apple-glass rounded-[26px] sm:rounded-[30px] border border-border px-5 py-7 sm:px-9 sm:py-10"
             >
               <div className="flex flex-col items-center text-center">
                 <VoiceOrb
                   variant="terracotta"
                   state="idle"
-                  className="size-24 mb-4"
+                  className="size-24 sm:size-[104px] mb-2"
+                  ariaLabel="Interactive Frame orb"
                 />
-                <h1 className="logo-frame text-[2.75rem] leading-none text-foreground">
+                <h1 className="logo-frame text-[2.35rem] sm:text-[2.65rem] leading-none text-foreground">
                   Frame
                 </h1>
-                <p className="mt-3 max-w-[360px] text-[14px] leading-relaxed text-muted-foreground">
-                  Your local Product &amp; UI/UX Architect. Choose the coding model Frame will calibrate blueprints for.
+                <p className="mt-2 text-[12.5px] font-medium text-muted-foreground">
+                  Frame 1 Preview
+                </p>
+                <p className="mt-2 max-w-[320px] text-[13.5px] sm:text-[14px] leading-relaxed text-muted-foreground/90">
+                  Choose the default model Frame will write blueprints for.
                 </p>
               </div>
 
               {/* Apple-style Segmented Provider Control */}
-              <div className="mt-8">
-                <div className="grid grid-cols-3 gap-1 rounded-[14px] bg-canvas/75 p-1 border border-border/70">
+              <div className="mt-6 sm:mt-7">
+                <div className="relative grid grid-cols-3 gap-1 rounded-[14px] bg-canvas/80 p-1 border border-border/80">
                   {MODEL_FAMILIES.map((fam) => {
                     const active = selectedFamily === fam.id
                     return (
@@ -148,66 +132,98 @@ export function OnboardingScreen({ initialModel, onComplete }: OnboardingScreenP
                         type="button"
                         onClick={() => handleFamilySelect(fam.id)}
                         className={cn(
-                          'flex items-center justify-center gap-2 rounded-[10px] py-2 text-[13px] font-medium transition-all duration-150 active:scale-[0.98]',
+                          'relative z-10 flex items-center justify-center gap-1.5 sm:gap-2 rounded-[10px] py-2 text-[12.5px] sm:text-[13px] font-medium transition-colors duration-200',
                           active
-                            ? 'bg-elevated text-foreground shadow-sm border border-border/80'
-                            : 'text-muted-foreground hover:text-foreground border border-transparent'
+                            ? 'text-foreground'
+                            : 'text-muted-foreground hover:text-foreground/90',
                         )}
                       >
-                        <FamilyIcon family={fam.id} className="size-3.5 shrink-0" />
+                        {active && (
+                          <motion.span
+                            layoutId="onboarding-provider-pill"
+                            transition={{
+                              type: 'spring',
+                              stiffness: 420,
+                              damping: 34,
+                            }}
+                            className="absolute inset-0 -z-10 rounded-[10px] bg-elevated border border-border/80 shadow-xs"
+                          />
+                        )}
+                        <FamilyIcon
+                          family={fam.id}
+                          className="size-3.5 shrink-0"
+                        />
                         <span>{fam.provider}</span>
                       </button>
                     )
                   })}
                 </div>
 
-                {/* Concentric Model Tiles */}
-                <div className="mt-3 grid grid-cols-2 gap-2">
-                  {familyModels.map((model) => {
-                    const active = selectedModel === model.id
-                    return (
-                      <button
-                        key={model.id}
-                        type="button"
-                        onClick={() => setSelectedModel(model.id)}
-                        className={cn(
-                          'flex flex-col items-start rounded-[16px] border p-3.5 text-left transition-all duration-150 active:scale-[0.98]',
-                          active
-                            ? 'border-primary/50 bg-accent/80 text-foreground'
-                            : 'border-border/70 bg-canvas/45 text-muted-foreground hover:bg-hover/60 hover:text-foreground'
-                        )}
-                      >
-                        <div className="flex w-full items-center justify-between gap-2">
-                          <span className="text-[13px] font-medium text-foreground">
-                            {model.name}
+                {/* Clean Model Selection Grid (2 cols for 4 models, 3 cols on sm+ for 3 Gemini models) */}
+                <AnimatePresence mode="wait">
+                  <motion.div
+                    key={selectedFamily}
+                    initial={{ opacity: 0, y: 6 }}
+                    animate={{ opacity: 1, y: 0 }}
+                    exit={{ opacity: 0, y: -4 }}
+                    transition={{ duration: 0.18, ease: [0.22, 1, 0.36, 1] }}
+                    className={cn(
+                      'mt-3 grid gap-2',
+                      familyModels.length === 3
+                        ? 'grid-cols-1 sm:grid-cols-3'
+                        : 'grid-cols-2',
+                    )}
+                  >
+                    {familyModels.map((model) => {
+                      const active = selectedModel === model.id
+                      return (
+                        <button
+                          key={model.id}
+                          type="button"
+                          onClick={() => setSelectedModel(model.id)}
+                          className={cn(
+                            'group flex flex-col items-start rounded-[16px] border px-3.5 py-3 text-left transition-all duration-150 active:scale-[0.985]',
+                            active
+                              ? 'border-primary/45 bg-accent/70 text-foreground'
+                              : 'border-border/75 bg-canvas/45 text-muted-foreground hover:border-border hover:bg-hover/50 hover:text-foreground',
+                          )}
+                        >
+                          <div className="flex w-full items-center justify-between gap-2">
+                            <span className="text-[13.5px] font-medium text-foreground">
+                              {model.name}
+                            </span>
+                            <span
+                              className={cn(
+                                'flex size-4 shrink-0 items-center justify-center rounded-full transition-all duration-200',
+                                active
+                                  ? 'bg-primary text-primary-foreground scale-100 opacity-100'
+                                  : 'scale-75 opacity-0',
+                              )}
+                            >
+                              <Check className="size-2.5 stroke-[2.75]" />
+                            </span>
+                          </div>
+                          <span className="mt-1 text-[11.5px] leading-snug text-muted-foreground">
+                            {model.style}
                           </span>
-                          <span
-                            className={cn(
-                              'size-2 rounded-full transition-opacity',
-                              active ? 'bg-primary opacity-100' : 'opacity-0'
-                            )}
-                          />
-                        </div>
-                        <span className="mt-1 line-clamp-2 text-[11.5px] leading-snug text-muted-foreground">
-                          {model.style}
-                        </span>
-                      </button>
-                    )
-                  })}
-                </div>
+                        </button>
+                      )
+                    })}
+                  </motion.div>
+                </AnimatePresence>
               </div>
 
-              <div className="mt-8 flex flex-col items-center gap-3">
+              <div className="mt-7 flex flex-col items-center gap-2.5">
                 <button
                   type="button"
-                  onClick={() => setStep('downloading')}
+                  onClick={startPreparation}
                   className={cn(
-                    'inline-flex h-12 w-full items-center justify-center gap-2 rounded-full px-6 text-[14px] font-medium',
-                    'bg-primary text-primary-foreground hover:opacity-95 active:scale-[0.98]',
-                    'transition-all duration-150 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring'
+                    'inline-flex h-11 w-full items-center justify-center gap-2 rounded-full px-6 text-[14px] font-medium',
+                    'bg-primary text-primary-foreground hover:opacity-92 active:scale-[0.985]',
+                    'transition-all duration-150 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring',
                   )}
                 >
-                  <span>Prepare Local Model</span>
+                  <span>Continue with {chosenModelObj.name}</span>
                   <ArrowRight className="size-4" />
                 </button>
 
@@ -216,48 +232,44 @@ export function OnboardingScreen({ initialModel, onComplete }: OnboardingScreenP
                   onClick={() => onComplete(selectedModel)}
                   className="py-1 text-xs text-muted-foreground hover:text-foreground transition-colors"
                 >
-                  Skip for now
+                  Skip setup
                 </button>
               </div>
             </motion.div>
           ) : (
             <motion.div
-              key="downloading"
-              initial={{ opacity: 0, y: 14, scale: 0.985 }}
+              key="preparing"
+              initial={{ opacity: 0, y: 12, scale: 0.988 }}
               animate={{ opacity: 1, y: 0, scale: 1 }}
-              exit={{ opacity: 0, scale: 0.98 }}
-              transition={{ type: 'spring', bounce: 0, duration: 0.4 }}
-              className="apple-glass rounded-[28px] border border-border/80 p-8 sm:p-10"
+              exit={{ opacity: 0, scale: 0.988 }}
+              transition={{ duration: 0.34, ease: [0.22, 1, 0.36, 1] }}
+              className="apple-glass rounded-[26px] sm:rounded-[30px] border border-border px-6 py-9 sm:p-10"
             >
-              <div className="flex flex-col items-center text-center mb-7">
+              <div className="flex flex-col items-center text-center">
                 <VoiceOrb
                   variant="terracotta"
-                  state="speaking"
-                  volume={0.38}
+                  state={progress >= 100 ? 'idle' : 'speaking'}
+                  volume={progress >= 100 ? 0 : 0.32}
                   className="size-24 mb-3"
                 />
-                <h2 className="font-display text-[1.65rem] font-normal tracking-tight text-foreground">
-                  Setting up Frame locally
+                <h2 className="font-display text-[1.5rem] sm:text-[1.6rem] font-normal tracking-tight text-foreground">
+                  {progress >= 100 ? 'Ready' : SETUP_STEPS[activeStageIndex]}
                 </h2>
-                <p className="mt-1.5 font-mono text-xs text-muted-foreground tabular-nums">
-                  {downloadedGb} / {TOTAL_GB.toFixed(2)} GB · {speedMb.toFixed(1)} MB/s · WebGPU
+                <p className="mt-1.5 text-[13px] text-muted-foreground">
+                  Frame 1 Preview · {chosenModelObj.name}
                 </p>
-              </div>
 
-              <JobProgress
-                title={`Qwen 3.5-4B · ${selectedModel}`}
-                stages={DOWNLOAD_STAGES}
-                stageIndex={stageIndex}
-                stageProgress={stageProgress}
-                eta={progress >= 100 ? 'Ready' : `${etaSeconds}s left`}
-                elapsedMs={elapsedMs}
-                outcome={
-                  progress >= 100
-                    ? { status: 'success', summary: 'Local WebGPU runtime ready.' }
-                    : undefined
-                }
-                className="max-w-none rounded-[20px] bg-canvas/70 border-border/70"
-              />
+                <div className="mt-7 w-full max-w-[260px]">
+                  <div className="h-1 w-full overflow-hidden rounded-full bg-foreground/[0.08]">
+                    <motion.div
+                      className="h-full rounded-full bg-primary"
+                      initial={{ width: '0%' }}
+                      animate={{ width: `${progress}%` }}
+                      transition={{ duration: 0.12, ease: 'linear' }}
+                    />
+                  </div>
+                </div>
+              </div>
             </motion.div>
           )}
         </AnimatePresence>

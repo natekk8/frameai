@@ -71,11 +71,11 @@ export function CommandPalette() {
             ) : (
               <Moon className="mr-2 h-4 w-4" />
             )}
-            <span>Switch to {theme === 'dark' ? 'Warm Paper Light' : 'Obsidian Dark'}</span>
+            <span>Switch to {theme === 'dark' ? 'Light mode' : 'Dark mode'}</span>
           </CommandItem>
           <CommandItem onSelect={() => run(replayOnboarding)}>
             <RotateCcw className="mr-2 h-4 w-4" />
-            <span>Replay WebGPU Onboarding</span>
+            <span>Replay setup</span>
           </CommandItem>
         </CommandGroup>
 

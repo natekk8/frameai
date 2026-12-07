@@ -1,6 +1,7 @@
 import React, { createContext, useCallback, useContext, useEffect, useMemo, useState } from 'react'
 import type { BlueprintArtifact } from '@/lib/frameParser'
 import type { PromptMode } from '@/lib/frameMockAdapter'
+import { normalizeTargetModelId } from '@/lib/adapters'
 
 export interface StudioProject {
   id: string
@@ -55,9 +56,16 @@ function loadInitialState(): PersistedState {
         return {
           hasCompletedOnboarding: Boolean(parsed.hasCompletedOnboarding),
           theme: parsed.theme === 'light' ? 'light' : 'dark',
-          selectedTargetModel: parsed.selectedTargetModel || 'Claude Opus 5.5',
+          selectedTargetModel: normalizeTargetModelId(
+            parsed.selectedTargetModel || 'Claude Opus 5.5',
+          ),
           promptMode: parsed.promptMode || 'auto',
-          projects: Array.isArray(parsed.projects) ? parsed.projects : DEFAULT_PROJECTS,
+          projects: Array.isArray(parsed.projects)
+            ? parsed.projects.map((p) => ({
+                ...p,
+                targetModel: normalizeTargetModelId(p.targetModel),
+              }))
+            : DEFAULT_PROJECTS,
           threads: parsed.threads,
           activeThreadId: parsed.activeThreadId || parsed.threads[0].id,
           activeProjectId: parsed.activeProjectId ?? null,
