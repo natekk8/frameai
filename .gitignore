@@ -18,11 +18,12 @@ venv/
 .env.local
 .env.*.local
 
-# Large model checkpoints & weights (keep eval reports)
+# Large model checkpoints & weights (keep eval reports & final_dpo_lora)
 artifacts_qwen35/*
 !artifacts_qwen35/eval_report.md
 !artifacts_qwen35/eval_report.json
-*.safetensors
+!artifacts_qwen35/final_dpo_lora/
+!artifacts_qwen35/final_dpo_lora/**
 *.onnx
 *.onnx_data
 *.bin

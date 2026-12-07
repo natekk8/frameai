@@ -170,11 +170,39 @@ def evaluate_response(case: dict, output_text: str, cards_schema: dict) -> dict:
     return {"passed": passed, "checks": results, "output": output_text}
 
 
+def git_commit_and_push(adapter_path: Path, md_path: Path, json_path: Path):
+    """Zapisuje raporty ewaluacji i final_dpo_lora (pliki < 95 MB) na branch dev."""
+    targets = [md_path, json_path]
+    if adapter_path.exists() and adapter_path.is_dir():
+        for p in adapter_path.rglob("*"):
+            if p.is_file() and p.stat().st_size < 95 * 1024 * 1024:
+                targets.append(p)
+    str_targets = [str(p) for p in targets if p.exists()]
+    if not str_targets:
+        return
+    print("[GIT] Dodawanie raportów i wag LoRA do repozytorium...")
+    subprocess.run(["git", "-C", str(ROOT), "add", "--force", *str_targets], check=False)
+    diff = subprocess.run(["git", "-C", str(ROOT), "diff", "--cached", "--quiet"], check=False)
+    if diff.returncode != 0:
+        subprocess.run(
+            ["git", "-C", str(ROOT), "commit", "-m", "chore(eval): add trained final_dpo_lora and extended eval report"],
+            check=False,
+        )
+        res = subprocess.run(["git", "-C", str(ROOT), "push", "origin", "dev"], check=False)
+        if res.returncode == 0:
+            print("[GIT] Wypchnięto na branch dev (github.com/natekk8/frameai).")
+        else:
+            print("[GIT] Uwaga: git push nie powiódł się (sprawdź sieć/uwierzytelnienie).")
+    else:
+        print("[GIT] Brak nowych zmian do wypchnięcia.")
+
+
 def main():
     parser = argparse.ArgumentParser(description="Frame Extended Model Evaluation Suite (Etap 6)")
     parser.add_argument("--adapter", type=str, default=str(DEFAULT_ADAPTER_DIR), help="Ścieżka do wytrenowanych wag LoRA")
     parser.add_argument("--base-only", action="store_true", help="Testuj surowy model bazowy bez adaptera LoRA")
     parser.add_argument("--max-new-tokens", type=int, default=1400)
+    parser.add_argument("--no-push", action="store_true", help="Pomiń automatyczny git commit + push po testach")
     parser.add_argument("--shutdown", action="store_true", help="Wyłącz komputer po zakończeniu testów (60s opóźnienia)")
     args = parser.parse_args()
 
@@ -259,6 +287,8 @@ def main():
     md_path.write_text("\n".join(md_lines), encoding="utf-8")
 
     print(f"\n[EVAL DONE] {passed_count}/{len(cases)} PASS | Raport: {md_path}")
+    if not args.no_push:
+        git_commit_and_push(adapter_path, md_path, json_path)
     if args.shutdown:
         print("[AUTO-SHUTDOWN] Komputer wyłączy się za 60 sekund (anuluj: shutdown /a).")
         subprocess.run(["shutdown", "/s", "/t", "60"], check=False)
