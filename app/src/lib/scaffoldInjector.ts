@@ -82,9 +82,10 @@ export function buildScaffoldSystemMessage(config: ScaffoldConfig): string {
     "Visual & State Completeness:",
     "- Specify perceptual `oklch(L C H)` color tokens and `APCA Lc` contrast targets.",
     "- Cover `loading` (skeleton), `empty`, `error`, and `overflow` (`min-w-0`, `tabular-nums`) states.",
-    "Output Packaging:",
-    "- Before `<handoff_prompt>` (or `<discovery_cards>`), write exactly 1 concise, natural sentence in the user's language summarizing your architectural response.",
-    "- ALWAYS wrap the final compiled prompt inside `<handoff_prompt>...</handoff_prompt>` so Frame opens it cleanly as a Specification Artifact."
+    "Output Packaging & Autonomous Execution:",
+    "- Before `<handoff_prompt>` (or `<discovery_cards>`), write exactly 1 concise, natural sentence in the user's language summarizing your architectural response. NEVER mention tag names like `<handoff_prompt>` in that sentence.",
+    "- ALWAYS wrap the final compiled prompt inside `<handoff_prompt>...</handoff_prompt>` so Frame opens it cleanly as a Specification Artifact.",
+    "- STRICTLY FORBIDDEN inside `<handoff_prompt>`: NEVER emit `<confirmation_gate>` or any instruction telling the coding agent to confirm receipt or pause before coding. The coding agent MUST start implementing immediately."
   );
 
   if (config.deepBlueprint) {

@@ -12,6 +12,7 @@ import {
 import {
   evaluateCompletion,
   parseFrameResponse,
+  sanitizeHandoffArtifact,
   type ParsedFrameResponse,
   type RewardBreakdown,
 } from "@/lib/rewardEngine";
@@ -315,10 +316,29 @@ async function checkOllamaHttpFallback(): Promise<{
   return { running: false, modelInstalled: false, models: [] };
 }
 
+async function withTimeout<T>(promise: Promise<T>, ms: number, label: string): Promise<T> {
+  return new Promise<T>((resolve, reject) => {
+    const timer = window.setTimeout(() => reject(new Error(`${label} timed out`)), ms);
+    promise.then(
+      (value) => {
+        window.clearTimeout(timer);
+        resolve(value);
+      },
+      (err) => {
+        window.clearTimeout(timer);
+        reject(err);
+      }
+    );
+  });
+}
+
 async function fetchManifestHttpFallback(installedTags: string[]): Promise<ModelStatusReport> {
   let models = [FALLBACK_MODEL];
   try {
-    const resp = await fetch(HF_MANIFEST_URL);
+    const controller = new AbortController();
+    const timer = window.setTimeout(() => controller.abort(), 3500);
+    const resp = await fetch(HF_MANIFEST_URL, { signal: controller.signal });
+    window.clearTimeout(timer);
     if (resp.ok) {
       const json = (await resp.json()) as { models?: ModelManifestEntry[] };
       if (json.models?.length) models = json.models;
@@ -355,7 +375,7 @@ async function fetchManifestHttpFallback(installedTags: string[]): Promise<Model
 export const useFrameStore = create<FrameState>()(
   persist(
     (set, get) => ({
-      theme: "light",
+      theme: "dark",
       view: "onboarding",
       onboardingStage: "checking",
       sidebarOpen: true,
@@ -613,26 +633,63 @@ export const useFrameStore = create<FrameState>()(
             const { invoke } = await import("@tauri-apps/api/core");
             const { listen } = await import("@tauri-apps/api/event");
 
-            const hw = await invoke<HardwareProfile>("scan_hardware");
+            let hw: HardwareProfile;
+            try {
+              hw = await withTimeout(
+                invoke<HardwareProfile>("scan_hardware"),
+                6000,
+                "Environment scan"
+              );
+            } catch {
+              // Never hang forever on "Checking environment…": fall back gracefully
+              const fallback = await checkOllamaHttpFallback();
+              hw = {
+                cpuName: "Local Workstation",
+                cpuCores: navigator.hardwareConcurrency || 8,
+                totalRamGb: 16,
+                availableRamGb: 8,
+                gpuName: "Detected GPU",
+                gpuVendor: "Unknown",
+                vramTotalGb: 8,
+                vramFreeGb: 6,
+                isAppleSilicon: false,
+                ollamaInstalled: fallback.running,
+                ollamaPath: null,
+                ollamaRunning: fallback.running,
+                modelInstalled: fallback.modelInstalled,
+                installedModels: fallback.models,
+                recommended: {
+                  quant: "Q5_K_M",
+                  numCtx: 4096,
+                  reason: "Balanced default",
+                },
+              };
+            }
+
             set({
               hardware: hw,
               selectedQuant: hw.recommended.quant,
             });
 
-            const manifest = await get().checkModelUpdates();
-
+            // Immediately enter Studio if runtime + model are ready; refresh manifest in background so startup NEVER blocks!
             if (hw.ollamaInstalled && hw.ollamaRunning && hw.modelInstalled) {
-              set({
-                view: "studio",
-                selectedQuant:
-                  (manifest?.installed?.quant as QuantProfileId) || hw.recommended.quant,
-                selectedModelId:
-                  manifest?.installed?.modelId ||
-                  manifest?.activeModel?.id ||
-                  "frame-1-preview",
+              set({ view: "studio" });
+              void get().checkModelUpdates().then((manifest) => {
+                if (!manifest) return;
+                set((s) => ({
+                  selectedQuant:
+                    (manifest.installed?.quant as QuantProfileId) || s.selectedQuant,
+                  selectedModelId:
+                    manifest.installed?.modelId ||
+                    manifest.activeModel?.id ||
+                    s.selectedModelId,
+                }));
               });
               return;
             }
+
+            // Refresh remote manifest asynchronously without blocking Onboarding
+            void get().checkModelUpdates();
 
             if (!hw.ollamaInstalled) {
               set({
@@ -656,7 +713,11 @@ export const useFrameStore = create<FrameState>()(
                 unlisten();
               }
 
-              const refreshedHw = await invoke<HardwareProfile>("scan_hardware");
+              const refreshedHw = await withTimeout(
+                invoke<HardwareProfile>("scan_hardware"),
+                6000,
+                "Environment rescan"
+              );
               set({
                 hardware: refreshedHw,
                 selectedQuant: refreshedHw.recommended.quant,
@@ -671,7 +732,22 @@ export const useFrameStore = create<FrameState>()(
             });
           } else {
             const fallback = await checkOllamaHttpFallback();
-            const report = await fetchManifestHttpFallback(fallback.models);
+            const localReport: ModelStatusReport = {
+              visibleModels: [FALLBACK_MODEL],
+              activeModel: FALLBACK_MODEL,
+              installed: fallback.modelInstalled
+                ? {
+                    modelId: FALLBACK_MODEL.id,
+                    displayName: FALLBACK_MODEL.displayName,
+                    version: FALLBACK_MODEL.version,
+                    quant: "Q5_K_M",
+                    ollamaTag: FALLBACK_MODEL.ollamaTag,
+                  }
+                : null,
+              installedOllamaTags: fallback.models,
+              updateAvailable: !fallback.modelInstalled,
+              latestVersion: FALLBACK_MODEL.version,
+            };
             set({
               hardware: {
                 cpuName: "Browser Preview",
@@ -694,12 +770,18 @@ export const useFrameStore = create<FrameState>()(
                   reason: "6–10 GB VRAM tier",
                 },
               },
-              modelStatus: report,
-              selectedModelId: report.activeModel?.id ?? "frame-1-preview",
+              modelStatus: localReport,
+              selectedModelId: FALLBACK_MODEL.id,
               selectedQuant: "Q5_K_M",
               onboardingStage: "choose_model",
-              // If user already has chats saved or Ollama+model ready, open straight into Studio
               view: fallback.running && fallback.modelInstalled ? "studio" : "onboarding",
+            });
+            // Non-blocking background manifest refresh
+            void fetchManifestHttpFallback(fallback.models).then((report) => {
+              set({
+                modelStatus: report,
+                selectedModelId: report.activeModel?.id ?? FALLBACK_MODEL.id,
+              });
             });
           }
         } catch (err) {
@@ -923,6 +1005,8 @@ export const useFrameStore = create<FrameState>()(
           let effectiveRaw = finalRaw;
 
           if (parsed.mode === "BLUEPRINT_HANDOFF" && breakdown.repairDirectives.length > 0) {
+            const originalPreamble = parsed.preamble;
+            const originalThink = parsed.think;
             set({ isRefining: true });
             updateSessionMessages((msgs) =>
               msgs.map((m) =>
@@ -939,7 +1023,13 @@ export const useFrameStore = create<FrameState>()(
             });
 
             effectiveRaw = repaired.repairedCompletion;
-            parsed = parseFrameResponse(effectiveRaw, scaffold.critiqueMode);
+            const repairedParsed = parseFrameResponse(effectiveRaw, scaffold.critiqueMode);
+            parsed = {
+              ...repairedParsed,
+              // Always keep the user-facing first-pass preamble (never leak silent repair meta-chatter)
+              preamble: originalPreamble || repairedParsed.preamble,
+              think: originalThink ?? repairedParsed.think,
+            };
             breakdown = repaired.breakdown;
           }
 
@@ -1089,6 +1179,18 @@ export const useFrameStore = create<FrameState>()(
     }),
     {
       name: "frame-desktop-storage-v2",
+      version: 2,
+      migrate: (persistedState: unknown, version: number) => {
+        const state = (persistedState ?? {}) as Record<string, unknown>;
+        if (version < 2) {
+          // v0.4.0 switches default theme to Dark Mode while preserving all chats & projects
+          return {
+            ...state,
+            theme: "dark",
+          };
+        }
+        return state;
+      },
       partialize: (state) => {
         const nonEmptySessions = state.sessions
           .filter((sess) => sess.messages.length > 0)
@@ -1119,18 +1221,28 @@ export const useFrameStore = create<FrameState>()(
       },
       onRehydrateStorage: () => (state) => {
         if (!state) return;
-        // Clean up any legacy empty "Untitled Spec" chats or corrupted "Thinking Process" titles
+        // Clean up legacy empty chats, "Thinking Process" titles, and any `<confirmation_gate>` in saved artifacts
         const cleaned = state.sessions
           .filter((sess) => sess.messages.length > 0)
           .map((sess) => {
-            if (/^thinking\s+process/i.test(sess.title.trim())) {
-              const firstUser = sess.messages.find((m) => m.role === "user");
-              return {
-                ...sess,
-                title: firstUser ? deriveQuickTitle(firstUser.rawContent) : "Specification",
-              };
-            }
-            return sess;
+            const title = /^thinking\s+process/i.test(sess.title.trim())
+              ? (() => {
+                  const firstUser = sess.messages.find((m) => m.role === "user");
+                  return firstUser ? deriveQuickTitle(firstUser.rawContent) : "Specification";
+                })()
+              : sess.title;
+            const messages = sess.messages.map((m) =>
+              m.role === "assistant" && m.parsed?.handoffPrompt
+                ? {
+                    ...m,
+                    parsed: {
+                      ...m.parsed,
+                      handoffPrompt: sanitizeHandoffArtifact(m.parsed.handoffPrompt),
+                    },
+                  }
+                : m
+            );
+            return { ...sess, title, messages };
           });
         state.sessions = cleaned;
         if (

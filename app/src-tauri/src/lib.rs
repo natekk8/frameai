@@ -275,7 +275,7 @@ fn fallback_manifest() -> RemoteModelManifest {
 
 async fn fetch_remote_manifest() -> RemoteModelManifest {
     let client = match reqwest::Client::builder()
-        .timeout(Duration::from_secs(6))
+        .timeout(Duration::from_secs(4))
         .build()
     {
         Ok(c) => c,
@@ -294,6 +294,16 @@ async fn fetch_remote_manifest() -> RemoteModelManifest {
 fn resolve_ollama_binary() -> Option<String> {
     #[cfg(target_os = "windows")]
     {
+        // Fast instant check first (0 ms, avoids spawning where.exe on standard installs)
+        if let Ok(local_app_data) = std::env::var("LOCALAPPDATA") {
+            let candidate = PathBuf::from(local_app_data)
+                .join("Programs")
+                .join("Ollama")
+                .join("ollama.exe");
+            if candidate.exists() {
+                return Some(candidate.to_string_lossy().to_string());
+            }
+        }
         let mut cmd = std::process::Command::new("where.exe");
         cmd.arg("ollama").creation_flags(CREATE_NO_WINDOW);
         if let Ok(output) = cmd.output() {
@@ -304,20 +314,16 @@ fn resolve_ollama_binary() -> Option<String> {
                 }
             }
         }
-        if let Ok(local_app_data) = std::env::var("LOCALAPPDATA") {
-            let candidate = PathBuf::from(local_app_data)
-                .join("Programs")
-                .join("Ollama")
-                .join("ollama.exe");
-            if candidate.exists() {
-                return Some(candidate.to_string_lossy().to_string());
-            }
-        }
         None
     }
 
     #[cfg(not(target_os = "windows"))]
     {
+        for candidate in ["/usr/local/bin/ollama", "/opt/homebrew/bin/ollama", "/usr/bin/ollama"] {
+            if std::path::Path::new(candidate).exists() {
+                return Some(candidate.to_string());
+            }
+        }
         if let Ok(output) = std::process::Command::new("which").arg("ollama").output() {
             if output.status.success() {
                 let stdout = String::from_utf8_lossy(&output.stdout);
@@ -326,16 +332,11 @@ fn resolve_ollama_binary() -> Option<String> {
                 }
             }
         }
-        for candidate in ["/usr/local/bin/ollama", "/opt/homebrew/bin/ollama", "/usr/bin/ollama"] {
-            if std::path::Path::new(candidate).exists() {
-                return Some(candidate.to_string());
-            }
-        }
         None
     }
 }
 
-fn detect_gpu_info(is_apple_silicon: bool, total_ram_gb: f64) -> (String, String, Option<f64>, Option<f64>) {
+async fn detect_gpu_info(is_apple_silicon: bool, total_ram_gb: f64) -> (String, String, Option<f64>, Option<f64>) {
     if is_apple_silicon {
         return (
             "Apple Silicon".to_string(),
@@ -345,7 +346,7 @@ fn detect_gpu_info(is_apple_silicon: bool, total_ram_gb: f64) -> (String, String
         );
     }
 
-    let mut nvidia_cmd = std::process::Command::new("nvidia-smi");
+    let mut nvidia_cmd = Command::new("nvidia-smi");
     nvidia_cmd.args([
         "--query-gpu=name,memory.total,memory.free",
         "--format=csv,noheader,nounits",
@@ -353,7 +354,7 @@ fn detect_gpu_info(is_apple_silicon: bool, total_ram_gb: f64) -> (String, String
     #[cfg(target_os = "windows")]
     nvidia_cmd.creation_flags(CREATE_NO_WINDOW);
 
-    if let Ok(output) = nvidia_cmd.output() {
+    if let Ok(Ok(output)) = tokio::time::timeout(Duration::from_secs(2), nvidia_cmd.output()).await {
         if output.status.success() {
             let text = String::from_utf8_lossy(&output.stdout);
             if let Some(line) = text.lines().map(str::trim).find(|l| !l.is_empty()) {
@@ -375,7 +376,7 @@ fn detect_gpu_info(is_apple_silicon: bool, total_ram_gb: f64) -> (String, String
 
     #[cfg(target_os = "windows")]
     {
-        let mut ps_cmd = std::process::Command::new("powershell");
+        let mut ps_cmd = Command::new("powershell");
         ps_cmd.args([
             "-NoProfile",
             "-Command",
@@ -383,7 +384,7 @@ fn detect_gpu_info(is_apple_silicon: bool, total_ram_gb: f64) -> (String, String
         ]);
         ps_cmd.creation_flags(CREATE_NO_WINDOW);
 
-        if let Ok(output) = ps_cmd.output() {
+        if let Ok(Ok(output)) = tokio::time::timeout(Duration::from_secs(2), ps_cmd.output()).await {
             if output.status.success() {
                 let raw = String::from_utf8_lossy(&output.stdout);
                 if let Ok(json_val) = serde_json::from_str::<serde_json::Value>(raw.trim()) {
@@ -490,7 +491,7 @@ async fn fetch_ollama_tags() -> Result<Vec<String>, String> {
         .collect())
 }
 
-async fn ensure_ollama_running(ollama_bin: &str) -> Result<Vec<String>, String> {
+async fn ensure_ollama_running_with_retries(ollama_bin: &str, max_attempts: usize) -> Result<Vec<String>, String> {
     if let Ok(tags) = fetch_ollama_tags().await {
         return Ok(tags);
     }
@@ -509,14 +510,18 @@ async fn ensure_ollama_running(ollama_bin: &str) -> Result<Vec<String>, String> 
         .spawn()
         .map_err(|e| format!("Failed to start Ollama service: {e}"))?;
 
-    for _ in 0..30 {
-        tokio::time::sleep(Duration::from_millis(500)).await;
+    for _ in 0..max_attempts {
+        tokio::time::sleep(Duration::from_millis(400)).await;
         if let Ok(tags) = fetch_ollama_tags().await {
             return Ok(tags);
         }
     }
 
     Err("Timed out waiting for local Ollama runtime on port 11434".to_string())
+}
+
+async fn ensure_ollama_running(ollama_bin: &str) -> Result<Vec<String>, String> {
+    ensure_ollama_running_with_retries(ollama_bin, 20).await
 }
 
 fn emit_event(
@@ -612,8 +617,10 @@ async fn stream_download(
 
 #[tauri::command]
 async fn scan_hardware() -> Result<HardwareProfile, String> {
-    let mut sys = System::new_all();
-    sys.refresh_all();
+    // Fast targeted CPU + Memory refresh only (~10 ms instead of enumerating all Windows processes)
+    let mut sys = System::new();
+    sys.refresh_cpu_list(sysinfo::CpuRefreshKind::everything());
+    sys.refresh_memory();
 
     let cpu_name = sys
         .cpus()
@@ -627,7 +634,7 @@ async fn scan_hardware() -> Result<HardwareProfile, String> {
 
     let is_apple_silicon = cfg!(target_os = "macos") && cfg!(target_arch = "aarch64");
     let (gpu_name, gpu_vendor, vram_total_gb, vram_free_gb) =
-        detect_gpu_info(is_apple_silicon, total_ram_gb);
+        detect_gpu_info(is_apple_silicon, total_ram_gb).await;
 
     let ollama_path = resolve_ollama_binary();
     let ollama_installed = ollama_path.is_some();
@@ -636,7 +643,7 @@ async fn scan_hardware() -> Result<HardwareProfile, String> {
         Ok(models) => (true, models),
         Err(_) => {
             if let Some(ref bin) = ollama_path {
-                match ensure_ollama_running(bin).await {
+                match ensure_ollama_running_with_retries(bin, 6).await {
                     Ok(models) => (true, models),
                     Err(_) => (false, vec![]),
                 }

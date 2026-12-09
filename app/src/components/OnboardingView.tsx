@@ -107,6 +107,7 @@ export function OnboardingView() {
                   : { type: "spring", bounce: 0, duration: 0.38 }
               }
               aria-label="Installation Progress"
+              data-liquid=""
               className="liquid-glass-panel flex w-full flex-col items-center gap-5 rounded-[26px] px-7 py-8 text-center"
             >
               <div className="flex flex-col gap-1">
@@ -147,7 +148,15 @@ export function OnboardingView() {
                   <span className="font-mono text-[11px] tabular-nums text-[var(--text-secondary)]">
                     {progressPct}%
                   </span>
-                ) : null}
+                ) : (
+                  <button
+                    type="button"
+                    onClick={() => setView("studio")}
+                    className="mt-1 self-center text-xs text-[var(--text-muted)] transition-colors duration-150 hover:text-[var(--text-primary)]"
+                  >
+                    Continue to Studio
+                  </button>
+                )}
               </div>
             </motion.section>
           ) : onboardingStage === "error" ? (

@@ -56,9 +56,13 @@ export interface ValidationMeta {
   allowRbac?: boolean;
 }
 
-const RE_THINK = /^\s*<think>([\s\S]*?)<\/think>\s*/;
+const RE_THINK = /^\s*<think>([\s\S]*)<\/think>\s*/;
 const RE_DISCOVERY_CARDS = /<discovery_cards>\s*([\s\S]*?)\s*<\/discovery_cards>/;
-const RE_HANDOFF = /<handoff_prompt>\s*([\s\S]*?)\s*<\/handoff_prompt>/;
+const RE_HANDOFF = /(?<!`)<handoff_prompt>(?!`)\s*([\s\S]*?)\s*<\/handoff_prompt>/gi;
+const RE_HANDOFF_OPEN = /(?<!`)<handoff_prompt>(?!`)/gi;
+const RE_CONFIRMATION_GATE = /<confirmation_gate>[\s\S]*?(?:<\/confirmation_gate>|$)/gi;
+const RE_TRAILING_CONFIRM_LINE =
+  /\n+(?:#{1,3}\s*Confirmation(?:\s+Gate)?\s*\n+)?(?:Confirm that you have received[\s\S]*|Please confirm (?:that )?you (?:have received|understand|are ready)[\s\S]*|Wait for (?:user )?confirmation before[\s\S]*)$/i;
 const RE_TURN_HALLUCINATION =
   /(?:\n\s*user\s*\n|\n\s*User\s*:|\n\s*Human\s*:|\n\s*Assistant\s*:|<\|im_start\|>\s*user)/i;
 const RE_CJK_CYRILLIC =
@@ -294,6 +298,50 @@ function extractUnwrappedBlueprint(afterThink: string): {
   return { preamble: "", handoffPrompt: trimmed };
 }
 
+/**
+ * Cleans an extracted `<handoff_prompt>` artifact so it is 100% ready to paste
+ * directly into an autonomous coding agent (Claude Code / Antigravity / Codex):
+ * - Strips any nested/stray `<handoff_prompt>` tags or leaked repair meta-chatter
+ * - Strips `<confirmation_gate>...</confirmation_gate>` and pause/confirm requests
+ *   that otherwise cause coding agents to stop instead of building!
+ */
+export function sanitizeHandoffArtifact(raw: string): string {
+  let out = raw;
+
+  // If a real `<handoff_prompt>` tag still exists inside (e.g. leaked preamble before it),
+  // take everything after the LAST non-backticked `<handoff_prompt>` tag.
+  const openMatches = Array.from(out.matchAll(/(?<!`)<handoff_prompt>(?!`)/gi));
+  if (openMatches.length > 0) {
+    const last = openMatches[openMatches.length - 1];
+    if (last.index !== undefined) {
+      out = out.slice(last.index + last[0].length);
+    }
+  }
+
+  out = out.replace(/<\/handoff_prompt>/gi, "");
+
+  // Strip any leading leaked repair chatter (e.g. `` ` for **Kinetix** by inserting... ``)
+  // that precedes the actual Markdown specification root heading
+  const firstHeading = out.search(/^(?:#{1,2}\s+\S+|<context>)/m);
+  if (firstHeading > 0) {
+    const prefix = out.slice(0, firstHeading).trim();
+    const looksLikeLeakedChatter =
+      /^`/.test(prefix) ||
+      /\b(repaired|updated|inserted|preserving all existing|here is the|below is the|for \*\*)/i.test(
+        prefix
+      );
+    if (looksLikeLeakedChatter) {
+      out = out.slice(firstHeading);
+    }
+  }
+
+  // Deterministically strip `<confirmation_gate>` blocks & pause-for-confirmation lines
+  out = out.replace(RE_CONFIRMATION_GATE, "");
+  out = out.replace(RE_TRAILING_CONFIRM_LINE, "");
+
+  return out.trim();
+}
+
 export function parseFrameResponse(rawCompletion: string, forcedCritique = false): ParsedFrameResponse {
   const normalized = normalizeThinkPrefix(rawCompletion);
   const thinkMatch = RE_THINK.exec(normalized);
@@ -306,20 +354,36 @@ export function parseFrameResponse(rawCompletion: string, forcedCritique = false
   }
 
   const cardsMatch = RE_DISCOVERY_CARDS.exec(afterThink);
-  const handoffMatch = RE_HANDOFF.exec(afterThink) ?? RE_ALT_HANDOFF.exec(afterThink);
-
   const discoveryCards = cardsMatch ? extractDiscoveryCardsForUI(cardsMatch[1]) : null;
 
-  let handoffPrompt: string | null = handoffMatch ? handoffMatch[1].trim() : null;
+  // Match real block-level `<handoff_prompt>...</handoff_prompt>`, never inline backticked `` `<handoff_prompt>` ``
+  const closedHandoffMatches = Array.from(afterThink.matchAll(RE_HANDOFF));
+  const lastClosedHandoff =
+    closedHandoffMatches.length > 0
+      ? closedHandoffMatches[closedHandoffMatches.length - 1]
+      : null;
+
+  const altHandoffMatch = lastClosedHandoff ? null : RE_ALT_HANDOFF.exec(afterThink);
+
+  let handoffPrompt: string | null = lastClosedHandoff
+    ? sanitizeHandoffArtifact(lastClosedHandoff[1])
+    : altHandoffMatch
+      ? sanitizeHandoffArtifact(altHandoffMatch[1])
+      : null;
   let handoffStreaming = false;
-  let handoffStartIdx = handoffMatch ? handoffMatch.index : -1;
+  let handoffStartIdx = lastClosedHandoff?.index ?? altHandoffMatch?.index ?? -1;
 
   if (handoffPrompt === null) {
-    const openIdx = afterThink.indexOf("<handoff_prompt>");
-    if (openIdx !== -1) {
-      handoffStartIdx = openIdx;
-      handoffPrompt = afterThink.slice(openIdx + "<handoff_prompt>".length).trim();
-      handoffStreaming = true;
+    const openMatches = Array.from(afterThink.matchAll(RE_HANDOFF_OPEN));
+    if (openMatches.length > 0) {
+      const lastOpen = openMatches[openMatches.length - 1];
+      if (lastOpen.index !== undefined) {
+        handoffStartIdx = lastOpen.index;
+        handoffPrompt = sanitizeHandoffArtifact(
+          afterThink.slice(lastOpen.index + lastOpen[0].length)
+        );
+        handoffStreaming = true;
+      }
     }
   }
 
@@ -342,21 +406,39 @@ export function parseFrameResponse(rawCompletion: string, forcedCritique = false
   ) {
     const unwrapped = extractUnwrappedBlueprint(afterThink);
     if (unwrapped) {
-      handoffPrompt = unwrapped.handoffPrompt;
+      handoffPrompt = sanitizeHandoffArtifact(unwrapped.handoffPrompt);
       preamble = unwrapped.preamble;
     }
+  }
+
+  // Clean user-facing preamble of stray XML tag mentions, confirmation gates, or leaked repair meta-reasoning
+  preamble = preamble
+    .replace(RE_CONFIRMATION_GATE, "")
+    .replace(/<\/?think>/gi, "")
+    .replace(/`?<\/?handoff_prompt>`?/gi, "specification")
+    .replace(/\s{2,}/g, " ")
+    .trim();
+
+  if (
+    /\b(first,\s*then|i must not|wrapped strictly|repaired specification|never mentioning|missing requirements|repair only)\b/i.test(
+      preamble
+    ) ||
+    /^`[^`]*$/.test(preamble)
+  ) {
+    preamble = "";
   }
 
   const cleanBodyText = afterThink
     .replace(RE_DISCOVERY_CARDS, "")
     .replace(RE_HANDOFF, "")
     .replace(RE_ALT_HANDOFF, "")
+    .replace(RE_CONFIRMATION_GATE, "")
     .replace(/<discovery_cards>[\s\S]*$/i, "")
-    .replace(/<handoff_prompt>[\s\S]*$/i, "")
+    .replace(/(?<!`)<handoff_prompt>(?!`)[\s\S]*$/i, "")
     .trim();
 
   let mode: FrameOutputMode = "DISCOVERY_LONG";
-  if (handoffPrompt !== null || afterThink.includes("<handoff_prompt>")) {
+  if (handoffPrompt !== null || RE_HANDOFF_OPEN.test(afterThink)) {
     mode = "BLUEPRINT_HANDOFF";
   } else if (cardsMatch || afterThink.includes("<discovery_cards>")) {
     mode = "DISCOVERY_SHORT";
@@ -492,8 +574,11 @@ export function evaluateCompletion(
     }
   } else if (mode === "BLUEPRINT_HANDOFF") {
     lintMax = 7.5;
-    const match = RE_HANDOFF.exec(afterThink);
-    const body = match ? match[1].trim() : (parsed.handoffPrompt ?? "").trim();
+    const closedMatches = Array.from(afterThink.matchAll(RE_HANDOFF));
+    const match = closedMatches.length > 0 ? closedMatches[closedMatches.length - 1] : null;
+    const body = match
+      ? sanitizeHandoffArtifact(match[1])
+      : sanitizeHandoffArtifact(parsed.handoffPrompt ?? "");
     if (!body) {
       failedRules.push("missing_or_unclosed_handoff_prompt");
       penalties -= 1.5;

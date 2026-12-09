@@ -368,14 +368,15 @@ export async function selfRepairHandoff(params: {
 
   const parsed = parseFrameResponse(params.originalCompletion);
   const repairPrompt = [
-    "Repair ONLY the missing contract requirements in the `<handoff_prompt>` below.",
+    "Repair ONLY the missing contract requirements in the specification below.",
     "Preserve all existing architectural decisions, OKLCH tokens, and sections.",
-    "Return `<think>...</think>` followed by the same preamble and the repaired `<handoff_prompt>...</handoff_prompt>`.",
+    "Output the repaired specification wrapped strictly in <handoff_prompt> and </handoff_prompt>.",
+    "NEVER include a confirmation gate or ask the coding agent to confirm before building.",
     "",
     "Missing requirements to fix:",
     ...initialBreakdown.repairDirectives.map((d) => `- ${d}`),
     "",
-    "Current `<handoff_prompt>`:",
+    "Current specification:",
     "```markdown",
     parsed.handoffPrompt ?? parsed.bodyText,
     "```",
