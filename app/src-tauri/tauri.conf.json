@@ -1,6 +1,6 @@
 {
   "$schema": "https://schema.tauri.app/config/2",
-  "productName": "Frame Desktop",
+  "productName": "Frame",
   "version": "0.1.0",
   "identifier": "com.frame.desktop",
   "build": {
@@ -28,7 +28,8 @@
   },
   "bundle": {
     "active": true,
-    "targets": ["nsis", "msi"],
+    "createUpdaterArtifacts": true,
+    "targets": ["nsis"],
     "publisher": "Frame",
     "shortDescription": "Local UI/UX Architecture Studio & Blueprint Compiler",
     "icon": [
@@ -39,6 +40,17 @@
     "windows": {
       "nsis": {
         "installMode": "currentUser"
+      }
+    }
+  },
+  "plugins": {
+    "updater": {
+      "pubkey": "dW50cnVzdGVkIGNvbW1lbnQ6IG1pbmlzaWduIHB1YmxpYyBrZXk6IDdCOUJEQjA3OTFCRkE4RDMKUldUVHFMK1JCOXViZTd4V1N2cVdUU2Y5aDdvUEt2MDlSL2xqbTJLVG5lV1EzdEU4d09wRlYyZFEK",
+      "endpoints": [
+        "https://github.com/natekk8/frameai/releases/latest/download/latest.json"
+      ],
+      "windows": {
+        "installMode": "passive"
       }
     }
   }

@@ -6,12 +6,15 @@ import {
   Check,
   ChevronDown,
   Command,
+  Download,
   Folder,
   FolderPlus,
   LoaderCircle,
   Moon,
   PanelLeft,
+  Pencil,
   Plus,
+  RefreshCw,
   Search,
   ShieldAlert,
   Square,
@@ -37,7 +40,6 @@ import {
 import { Input } from "@/components/ui/input";
 import { Switch } from "@/components/ui/switch";
 import { Textarea } from "@/components/ui/textarea";
-import { ToggleGroup, ToggleGroupItem } from "@/components/ui/toggle-group";
 import {
   Tooltip,
   TooltipContent,
@@ -50,7 +52,6 @@ import {
   TARGET_MODELS,
   TECH_STACKS,
   type TargetModelName,
-  type TechStackId,
 } from "@/lib/models";
 import { cn } from "@/lib/utils";
 import { useFrameStore, type StudioMessage } from "@/store/useFrameStore";
@@ -133,11 +134,19 @@ function ThinkPill({
         />
       </button>
 
-      {open ? (
-        <pre className="panel-reveal max-h-60 overflow-auto whitespace-pre-wrap break-words rounded-2xl border border-[var(--border-subtle)] bg-[var(--bg-surface)] p-4 font-mono text-[11.5px] leading-[1.6] text-[var(--text-muted)]">
-          {think}
-        </pre>
-      ) : null}
+      <AnimatePresence>
+        {open ? (
+          <motion.pre
+            initial={{ opacity: 0, y: -4 }}
+            animate={{ opacity: 1, y: 0 }}
+            exit={{ opacity: 0, y: -4 }}
+            transition={{ duration: 0.18, ease: [0.23, 1, 0.32, 1] }}
+            className="max-h-60 overflow-auto whitespace-pre-wrap break-words rounded-2xl border border-[var(--border-subtle)] bg-[var(--bg-surface)] p-4 font-mono text-[11.5px] leading-[1.6] text-[var(--text-muted)]"
+          >
+            {think}
+          </motion.pre>
+        ) : null}
+      </AnimatePresence>
     </div>
   );
 }
@@ -156,9 +165,15 @@ function AssistantMessageBlock({
   onSubmitDiscovery: (summary: string) => void;
 }) {
   const parsed = message.parsed;
+  const reduceMotion = useReducedMotion();
 
   return (
-    <article className="flex min-w-0 flex-col gap-3">
+    <motion.article
+      initial={reduceMotion ? { opacity: 0 } : { opacity: 0, y: 8 }}
+      animate={{ opacity: 1, y: 0 }}
+      transition={{ duration: 0.24, ease: [0.23, 1, 0.32, 1] }}
+      className="flex min-w-0 flex-col gap-3"
+    >
       <div className="flex items-center gap-2">
         <FrameMark size="sm" className="size-6 rounded-md" />
         <span className="text-xs font-medium text-[var(--text-primary)]">Frame</span>
@@ -224,7 +239,7 @@ function AssistantMessageBlock({
           ) : null}
         </div>
       )}
-    </article>
+    </motion.article>
   );
 }
 
@@ -235,6 +250,10 @@ export function StudioView() {
     greetingIndex,
     hardware,
     selectedQuant,
+    selectedModelId,
+    modelStatus,
+    isCheckingModelUpdate,
+    appUpdate,
     targetModel,
     stack,
     deepBlueprint,
@@ -247,6 +266,7 @@ export function StudioView() {
     isRefining,
     toggleTheme,
     toggleSidebar,
+    setSelectedModelId,
     setTargetModel,
     setStack,
     setDeepBlueprint,
@@ -254,7 +274,12 @@ export function StudioView() {
     setView,
     toggleCommandPalette,
     createProject,
+    renameProject,
     selectProject,
+    deleteProject,
+    checkModelUpdates,
+    installSelectedModel,
+    installAppUpdate,
     sendPrompt,
     stopGeneration,
     newSession,
@@ -267,6 +292,18 @@ export function StudioView() {
   const currentStack = getTechStackOption(stack);
   const greeting = STUDIO_GREETINGS[greetingIndex] ?? STUDIO_GREETINGS[0];
 
+  const visibleModels = modelStatus?.visibleModels ?? [];
+  const activeLocalModel =
+    visibleModels.find((m) => m.id === selectedModelId) ??
+    modelStatus?.activeModel ?? {
+      id: "frame-1-preview",
+      displayName: "Frame 1 Preview",
+      version: "1.0.0-preview.1",
+      isPreview: true,
+      ollamaTag: "frame-1-preview-4b",
+      quants: {},
+    };
+
   const [draft, setDraft] = useState("");
   const [sessionQuery, setSessionQuery] = useState("");
   const [editingTitle, setEditingTitle] = useState(false);
@@ -275,14 +312,40 @@ export function StudioView() {
   const [brandTab, setBrandTab] = useState<BrandFamily>(currentModel.brand);
   const [addingProject, setAddingProject] = useState(false);
   const [newProjectName, setNewProjectName] = useState("");
+  const [editingProjectId, setEditingProjectId] = useState<string | null>(null);
+  const [projectNameDraft, setProjectNameDraft] = useState("");
+  const [modelPopoverOpen, setModelPopoverOpen] = useState(false);
 
   const scrollContainerRef = useRef<HTMLDivElement | null>(null);
   const scrollEndRef = useRef<HTMLDivElement | null>(null);
+  const modelPopoverRef = useRef<HTMLDivElement | null>(null);
   const reduceMotion = useReducedMotion();
 
   useEffect(() => {
     setBrandTab(currentModel.brand);
   }, [currentModel.brand]);
+
+  // Close bottom-left Model Popover on outside click or Escape
+  useEffect(() => {
+    if (!modelPopoverOpen) return;
+    const onPointerDown = (e: MouseEvent) => {
+      if (
+        modelPopoverRef.current &&
+        !modelPopoverRef.current.contains(e.target as Node)
+      ) {
+        setModelPopoverOpen(false);
+      }
+    };
+    const onKeyDown = (e: KeyboardEvent) => {
+      if (e.key === "Escape") setModelPopoverOpen(false);
+    };
+    window.addEventListener("mousedown", onPointerDown);
+    window.addEventListener("keydown", onKeyDown);
+    return () => {
+      window.removeEventListener("mousedown", onPointerDown);
+      window.removeEventListener("keydown", onKeyDown);
+    };
+  }, [modelPopoverOpen]);
 
   const activeSession =
     sessions.find((s) => s.id === activeSessionId) ?? sessions[0];
@@ -344,6 +407,19 @@ export function StudioView() {
     setAddingProject(false);
   };
 
+  const startProjectRename = (id: string, currentName: string) => {
+    setEditingProjectId(id);
+    setProjectNameDraft(currentName);
+  };
+
+  const commitProjectRename = () => {
+    if (editingProjectId && projectNameDraft.trim()) {
+      renameProject(editingProjectId, projectNameDraft);
+    }
+    setEditingProjectId(null);
+    setProjectNameDraft("");
+  };
+
   const startTitleRename = () => {
     if (!activeSession) return;
     setTitleDraft(activeSession.title);
@@ -357,294 +433,518 @@ export function StudioView() {
     setEditingTitle(false);
   };
 
+  const handleToggleModelPopover = () => {
+    const next = !modelPopoverOpen;
+    setModelPopoverOpen(next);
+    if (next) {
+      void checkModelUpdates();
+    }
+  };
+
   return (
     <div className="studio-ambient-canvas flex h-screen w-full overflow-hidden text-[var(--text-primary)]">
       {/* Left Collapsible Liquid Glass Rail */}
-      {sidebarOpen ? (
-        <aside
-          aria-label="Workspace Sidebar"
-          className="liquid-glass-sidebar flex h-full w-[256px] shrink-0 flex-col border-r border-[var(--border-subtle)] px-3 py-3"
-        >
-          {/* Brand Row */}
-          <div className="flex items-center justify-between gap-2 px-1.5 pb-3">
-            <div className="flex items-center gap-2.5">
-              <FrameMark size="sm" />
-              <span className="font-editorial text-[22px] leading-none text-[var(--text-primary)]">
-                Frame
-              </span>
-            </div>
-            <Tooltip>
-              <TooltipTrigger
-                render={
-                  <Button
-                    variant="ghost"
-                    size="icon-sm"
-                    onClick={toggleSidebar}
-                    aria-label="Collapse sidebar"
-                    className="size-8 rounded-lg text-[var(--text-muted)] hover:bg-[var(--bg-well-hover)] hover:text-[var(--text-primary)]"
-                  >
-                    <PanelLeft />
-                  </Button>
-                }
-              />
-              <TooltipContent>Toggle Sidebar (⌘B)</TooltipContent>
-            </Tooltip>
-          </div>
-
-          {/* New Spec Button */}
-          <Button
-            variant="ghost"
-            onClick={() => newSession()}
-            className="liquid-glass-pill mb-4 h-10 w-full justify-between rounded-xl px-3 text-xs font-medium text-[var(--text-primary)] hover:bg-[var(--bg-surface)]"
+      <AnimatePresence initial={false}>
+        {sidebarOpen ? (
+          <motion.aside
+            key="sidebar"
+            initial={reduceMotion ? { opacity: 0 } : { x: -24, opacity: 0 }}
+            animate={{ x: 0, opacity: 1 }}
+            exit={reduceMotion ? { opacity: 0 } : { x: -24, opacity: 0 }}
+            transition={{ duration: 0.22, ease: [0.32, 0.72, 0, 1] }}
+            aria-label="Workspace Sidebar"
+            className="liquid-glass-sidebar flex h-full w-[256px] shrink-0 flex-col border-r border-[var(--border-subtle)] px-3 py-3"
           >
-            <span className="flex items-center gap-2">
-              <Plus className="size-3.5 text-[var(--accent-primary)]" />
-              New Spec
-            </span>
-            <span className="font-mono text-[10px] text-[var(--text-muted)]">⌘N</span>
-          </Button>
+            {/* Brand Row */}
+            <div className="flex items-center justify-between gap-2 px-1.5 pb-3">
+              <div className="flex items-center gap-2.5">
+                <FrameMark size="sm" />
+                <span className="font-editorial text-[22px] leading-none text-[var(--text-primary)]">
+                  Frame
+                </span>
+              </div>
+              <Tooltip>
+                <TooltipTrigger
+                  render={
+                    <Button
+                      variant="ghost"
+                      size="icon-sm"
+                      onClick={toggleSidebar}
+                      aria-label="Collapse sidebar"
+                      className="size-8 rounded-lg text-[var(--text-muted)] hover:bg-[var(--bg-well-hover)] hover:text-[var(--text-primary)]"
+                    >
+                      <PanelLeft />
+                    </Button>
+                  }
+                />
+                <TooltipContent>Toggle Sidebar (⌘B)</TooltipContent>
+              </Tooltip>
+            </div>
 
-          {/* Projects Section */}
-          <div className="mb-4 flex flex-col gap-1">
-            <div className="flex items-center justify-between px-2 pb-1">
-              <span className="text-[10.5px] font-medium uppercase tracking-[0.06em] text-[var(--text-muted)]">
-                Projects
+            {/* New Spec Button */}
+            <Button
+              variant="ghost"
+              onClick={() => newSession()}
+              className="liquid-glass-pill mb-4 h-10 w-full justify-between rounded-xl px-3 text-xs font-medium text-[var(--text-primary)] hover:bg-[var(--bg-surface)]"
+            >
+              <span className="flex items-center gap-2">
+                <Plus className="size-3.5 text-[var(--accent-primary)]" />
+                New Spec
               </span>
+              <span className="font-mono text-[10px] text-[var(--text-muted)]">⌘N</span>
+            </Button>
+
+            {/* Projects Section (Zero sample projects; create, rename, delete) */}
+            <div className="mb-4 flex flex-col gap-1">
+              <div className="flex items-center justify-between px-2 pb-1">
+                <span className="text-[10.5px] font-medium uppercase tracking-[0.06em] text-[var(--text-muted)]">
+                  Projects
+                </span>
+                <button
+                  type="button"
+                  onClick={() => setAddingProject((v) => !v)}
+                  aria-label="Create project"
+                  className="flex size-5 items-center justify-center rounded-md text-[var(--text-muted)] transition-colors duration-150 hover:bg-[var(--bg-well-hover)] hover:text-[var(--text-primary)]"
+                >
+                  <FolderPlus className="size-3.5" />
+                </button>
+              </div>
+
+              <AnimatePresence>
+                {addingProject ? (
+                  <motion.div
+                    initial={{ opacity: 0, y: -4 }}
+                    animate={{ opacity: 1, y: 0 }}
+                    exit={{ opacity: 0, y: -4 }}
+                    transition={{ duration: 0.16, ease: [0.23, 1, 0.32, 1] }}
+                    className="flex items-center gap-1.5 px-1 pb-1"
+                  >
+                    <Input
+                      autoFocus
+                      value={newProjectName}
+                      onChange={(e) => setNewProjectName(e.target.value)}
+                      onKeyDown={(e) => {
+                        if (e.key === "Enter") handleCreateProject();
+                        if (e.key === "Escape") {
+                          setAddingProject(false);
+                          setNewProjectName("");
+                        }
+                      }}
+                      placeholder="Project name…"
+                      className="h-8 rounded-lg border-[var(--border-subtle)] bg-[var(--bg-surface)] text-xs"
+                    />
+                    <Button
+                      size="icon-sm"
+                      onClick={handleCreateProject}
+                      aria-label="Save project"
+                      className="size-8 shrink-0 rounded-lg bg-[var(--accent-primary)] text-[var(--primary-foreground)]"
+                    >
+                      <Check className="size-3.5" />
+                    </Button>
+                  </motion.div>
+                ) : null}
+              </AnimatePresence>
+
               <button
                 type="button"
-                onClick={() => setAddingProject((v) => !v)}
-                aria-label="New project"
-                className="flex size-5 items-center justify-center rounded-md text-[var(--text-muted)] transition-colors duration-150 hover:bg-[var(--bg-well-hover)] hover:text-[var(--text-primary)]"
+                onClick={() => selectProject(null)}
+                className={cn(
+                  "flex min-h-8 items-center justify-between gap-2 rounded-xl px-2.5 py-1.5 text-left text-xs transition-colors duration-150",
+                  activeProjectId === null
+                    ? "bg-[var(--bg-well-hover)] font-medium text-[var(--text-primary)]"
+                    : "text-[var(--text-secondary)] hover:bg-[var(--bg-well)]"
+                )}
               >
-                <FolderPlus className="size-3.5" />
+                <span className="truncate">All Specifications</span>
+                <span className="font-mono text-[10px] tabular-nums text-[var(--text-muted)]">
+                  {sessions.length}
+                </span>
               </button>
-            </div>
 
-            {addingProject ? (
-              <div className="panel-reveal flex items-center gap-1.5 px-1 pb-1">
-                <Input
-                  autoFocus
-                  value={newProjectName}
-                  onChange={(e) => setNewProjectName(e.target.value)}
-                  onKeyDown={(e) => {
-                    if (e.key === "Enter") handleCreateProject();
-                    if (e.key === "Escape") {
-                      setAddingProject(false);
-                      setNewProjectName("");
-                    }
-                  }}
-                  placeholder="Project name…"
-                  className="h-8 rounded-lg border-[var(--border-subtle)] bg-[var(--bg-surface)] text-xs"
-                />
-                <Button
-                  size="icon-sm"
-                  onClick={handleCreateProject}
-                  className="size-8 shrink-0 rounded-lg bg-[var(--accent-primary)] text-[var(--primary-foreground)]"
-                >
-                  <Check className="size-3.5" />
-                </Button>
-              </div>
-            ) : null}
+              <AnimatePresence initial={false}>
+                {projects.map((proj) => {
+                  const isSelected = activeProjectId === proj.id;
+                  const isEditing = editingProjectId === proj.id;
+                  const count = sessions.filter((s) => s.projectId === proj.id).length;
 
-            <button
-              type="button"
-              onClick={() => selectProject(null)}
-              className={cn(
-                "flex min-h-8 items-center justify-between gap-2 rounded-xl px-2.5 py-1.5 text-left text-xs transition-colors duration-150",
-                activeProjectId === null
-                  ? "bg-[var(--bg-well-hover)] font-medium text-[var(--text-primary)]"
-                  : "text-[var(--text-secondary)] hover:bg-[var(--bg-well)]"
-              )}
-            >
-              <span className="truncate">All Specifications</span>
-              <span className="font-mono text-[10px] tabular-nums text-[var(--text-muted)]">
-                {sessions.length}
-              </span>
-            </button>
-
-            {projects.map((proj) => {
-              const isSelected = activeProjectId === proj.id;
-              const count = sessions.filter((s) => s.projectId === proj.id).length;
-              return (
-                <button
-                  key={proj.id}
-                  type="button"
-                  onClick={() => selectProject(proj.id)}
-                  className={cn(
-                    "flex min-h-8 items-center justify-between gap-2 rounded-xl px-2.5 py-1.5 text-left text-xs transition-colors duration-150",
-                    isSelected
-                      ? "bg-[var(--accent-primary-soft)] font-medium text-[var(--text-primary)]"
-                      : "text-[var(--text-secondary)] hover:bg-[var(--bg-well)]"
-                  )}
-                >
-                  <span className="flex min-w-0 items-center gap-2">
-                    <Folder
+                  return (
+                    <motion.div
+                      key={proj.id}
+                      layout
+                      initial={reduceMotion ? { opacity: 0 } : { opacity: 0, y: -4 }}
+                      animate={{ opacity: 1, y: 0 }}
+                      exit={reduceMotion ? { opacity: 0 } : { opacity: 0, y: -4 }}
+                      transition={{ duration: 0.16, ease: [0.23, 1, 0.32, 1] }}
                       className={cn(
-                        "size-3.5 shrink-0",
-                        isSelected ? "text-[var(--accent-primary)]" : "text-[var(--text-muted)]"
+                        "group flex min-h-8 items-center gap-1 rounded-xl px-2 py-1 transition-colors duration-150",
+                        isSelected
+                          ? "bg-[var(--accent-primary-soft)] font-medium text-[var(--text-primary)]"
+                          : "text-[var(--text-secondary)] hover:bg-[var(--bg-well)]"
                       )}
-                    />
-                    <span className="truncate">{proj.name}</span>
-                  </span>
-                  <span className="font-mono text-[10px] tabular-nums text-[var(--text-muted)]">
-                    {count}
-                  </span>
-                </button>
-              );
-            })}
-          </div>
+                    >
+                      {isEditing ? (
+                        <Input
+                          autoFocus
+                          value={projectNameDraft}
+                          onChange={(e) => setProjectNameDraft(e.target.value)}
+                          onBlur={commitProjectRename}
+                          onKeyDown={(e) => {
+                            if (e.key === "Enter") commitProjectRename();
+                            if (e.key === "Escape") setEditingProjectId(null);
+                          }}
+                          aria-label="Rename project"
+                          className="h-7 flex-1 rounded-md border-[var(--border-subtle)] bg-[var(--bg-surface)] px-2 text-xs"
+                        />
+                      ) : (
+                        <>
+                          <button
+                            type="button"
+                            onClick={() => selectProject(proj.id)}
+                            onDoubleClick={() => startProjectRename(proj.id, proj.name)}
+                            className="flex min-w-0 flex-1 items-center gap-2 text-left text-xs"
+                          >
+                            <Folder
+                              className={cn(
+                                "size-3.5 shrink-0",
+                                isSelected
+                                  ? "text-[var(--accent-primary)]"
+                                  : "text-[var(--text-muted)]"
+                              )}
+                            />
+                            <span className="truncate">{proj.name}</span>
+                          </button>
 
-          {/* Search Sessions (appears when >1) */}
-          {sessions.length > 1 ? (
-            <div className="relative mb-2.5">
-              <Search className="pointer-events-none absolute left-2.5 top-1/2 size-3.5 -translate-y-1/2 text-[var(--text-muted)]" />
-              <Input
-                value={sessionQuery}
-                onChange={(e) => setSessionQuery(e.target.value)}
-                placeholder="Filter…"
-                aria-label="Filter specifications"
-                className="h-8 rounded-xl border-[var(--border-subtle)] bg-[var(--bg-surface)]/80 pl-8 pr-7 text-xs"
-              />
-              {sessionQuery ? (
-                <button
-                  type="button"
-                  onClick={() => setSessionQuery("")}
-                  aria-label="Clear filter"
-                  className="absolute right-2 top-1/2 -translate-y-1/2 rounded p-0.5 text-[var(--text-muted)] hover:text-[var(--text-primary)]"
-                >
-                  <X className="size-3" />
-                </button>
-              ) : null}
+                          <div className="flex shrink-0 items-center gap-0.5">
+                            <button
+                              type="button"
+                              onClick={() => startProjectRename(proj.id, proj.name)}
+                              aria-label={`Rename ${proj.name}`}
+                              className="flex size-5 items-center justify-center rounded text-[var(--text-muted)] opacity-0 transition-opacity duration-150 hover:bg-[var(--bg-well-hover)] hover:text-[var(--text-primary)] group-hover:opacity-100 focus-visible:opacity-100"
+                            >
+                              <Pencil className="size-3" />
+                            </button>
+                            <button
+                              type="button"
+                              onClick={() => deleteProject(proj.id)}
+                              aria-label={`Delete ${proj.name}`}
+                              className="flex size-5 items-center justify-center rounded text-[var(--text-muted)] opacity-0 transition-opacity duration-150 hover:bg-[var(--bg-well-hover)] hover:text-red-500 group-hover:opacity-100 focus-visible:opacity-100"
+                            >
+                              <Trash2 className="size-3" />
+                            </button>
+                            <span className="pl-0.5 font-mono text-[10px] tabular-nums text-[var(--text-muted)]">
+                              {count}
+                            </span>
+                          </div>
+                        </>
+                      )}
+                    </motion.div>
+                  );
+                })}
+              </AnimatePresence>
             </div>
-          ) : null}
 
-          <div className="flex items-center justify-between px-2 pb-1.5">
-            <span className="text-[10.5px] font-medium uppercase tracking-[0.06em] text-[var(--text-muted)]">
-              Recent
-            </span>
-            <span className="font-mono text-[10px] tabular-nums text-[var(--text-muted)]">
-              {visibleSessions.length}
-            </span>
-          </div>
-
-          {/* Sessions List */}
-          <div className="flex min-h-0 flex-1 flex-col gap-1 overflow-y-auto pr-0.5">
-            {visibleSessions.length === 0 ? (
-              <div className="flex flex-col items-center gap-2 rounded-xl border border-[var(--border-subtle)] bg-[var(--bg-well)] px-3 py-5 text-center">
-                <p className="text-xs text-[var(--text-muted)]">
-                  No specifications yet
-                </p>
+            {/* Search Sessions */}
+            {sessions.length > 1 ? (
+              <div className="relative mb-2.5">
+                <Search className="pointer-events-none absolute left-2.5 top-1/2 size-3.5 -translate-y-1/2 text-[var(--text-muted)]" />
+                <Input
+                  value={sessionQuery}
+                  onChange={(e) => setSessionQuery(e.target.value)}
+                  placeholder="Filter…"
+                  aria-label="Filter specifications"
+                  className="h-8 rounded-xl border-[var(--border-subtle)] bg-[var(--bg-surface)]/80 pl-8 pr-7 text-xs"
+                />
                 {sessionQuery ? (
                   <button
                     type="button"
                     onClick={() => setSessionQuery("")}
-                    className="text-xs font-medium text-[var(--accent-primary)] hover:underline"
+                    aria-label="Clear filter"
+                    className="absolute right-2 top-1/2 -translate-y-1/2 rounded p-0.5 text-[var(--text-muted)] hover:text-[var(--text-primary)]"
                   >
-                    Reset filter
+                    <X className="size-3" />
                   </button>
                 ) : null}
               </div>
-            ) : (
-              visibleSessions.map((sess) => {
-                const isSelected = sess.id === activeSessionId;
-                const sessModel = getTargetModelOption(sess.targetModel);
-                return (
-                  <div
-                    key={sess.id}
-                    className={cn(
-                      "group flex min-h-9 items-center gap-2 rounded-xl px-2.5 py-1.5 transition-colors duration-150",
-                      isSelected
-                        ? "border border-[var(--border-subtle)] bg-[var(--bg-surface)]/90 shadow-xs"
-                        : "border border-transparent hover:bg-[var(--bg-well)]"
-                    )}
-                  >
+            ) : null}
+
+            <div className="flex items-center justify-between px-2 pb-1.5">
+              <span className="text-[10.5px] font-medium uppercase tracking-[0.06em] text-[var(--text-muted)]">
+                Recent
+              </span>
+              <span className="font-mono text-[10px] tabular-nums text-[var(--text-muted)]">
+                {visibleSessions.length}
+              </span>
+            </div>
+
+            {/* Sessions List */}
+            <div className="flex min-h-0 flex-1 flex-col gap-1 overflow-y-auto pr-0.5">
+              {visibleSessions.length === 0 ? (
+                <div className="flex flex-col items-center gap-2 rounded-xl border border-[var(--border-subtle)] bg-[var(--bg-well)] px-3 py-5 text-center">
+                  <p className="text-xs text-[var(--text-muted)]">
+                    No specifications yet
+                  </p>
+                  {sessionQuery ? (
                     <button
                       type="button"
-                      onClick={() => selectSession(sess.id)}
-                      className="flex min-w-0 flex-1 items-center gap-2 text-left"
+                      onClick={() => setSessionQuery("")}
+                      className="text-xs font-medium text-[var(--accent-primary)] hover:underline"
                     >
-                      <ModelBrandIcon family={sessModel.brand} className="size-3.5" />
-                      <span
+                      Reset filter
+                    </button>
+                  ) : null}
+                </div>
+              ) : (
+                <AnimatePresence initial={false}>
+                  {visibleSessions.map((sess) => {
+                    const isSelected = sess.id === activeSessionId;
+                    const sessModel = getTargetModelOption(sess.targetModel);
+                    return (
+                      <motion.div
+                        key={sess.id}
+                        layout
+                        initial={reduceMotion ? { opacity: 0 } : { opacity: 0, y: -4 }}
+                        animate={{ opacity: 1, y: 0 }}
+                        exit={reduceMotion ? { opacity: 0 } : { opacity: 0, y: -4 }}
+                        transition={{ duration: 0.16, ease: [0.23, 1, 0.32, 1] }}
                         className={cn(
-                          "truncate text-xs",
+                          "group flex min-h-9 items-center gap-2 rounded-xl px-2.5 py-1.5 transition-colors duration-150",
                           isSelected
-                            ? "font-medium text-[var(--text-primary)]"
-                            : "text-[var(--text-secondary)]"
+                            ? "border border-[var(--border-subtle)] bg-[var(--bg-surface)]/92 shadow-xs"
+                            : "border border-transparent hover:bg-[var(--bg-well)]"
                         )}
                       >
-                        {sess.title}
+                        <button
+                          type="button"
+                          onClick={() => selectSession(sess.id)}
+                          className="flex min-w-0 flex-1 items-center gap-2 text-left"
+                        >
+                          <ModelBrandIcon family={sessModel.brand} className="size-3.5" />
+                          <span
+                            className={cn(
+                              "truncate text-xs",
+                              isSelected
+                                ? "font-medium text-[var(--text-primary)]"
+                                : "text-[var(--text-secondary)]"
+                            )}
+                          >
+                            {sess.title}
+                          </span>
+                        </button>
+                        {sessions.length > 1 ? (
+                          <button
+                            type="button"
+                            onClick={() => deleteSession(sess.id)}
+                            aria-label={`Delete ${sess.title}`}
+                            className="flex size-6 shrink-0 items-center justify-center rounded-md text-[var(--text-muted)] opacity-0 transition-opacity duration-150 hover:bg-[var(--bg-well-hover)] hover:text-[var(--text-primary)] group-hover:opacity-100 focus-visible:opacity-100"
+                          >
+                            <Trash2 className="size-3" />
+                          </button>
+                        ) : null}
+                      </motion.div>
+                    );
+                  })}
+                </AnimatePresence>
+              )}
+            </div>
+
+            {/* Footer: Local Model Pill ("Frame 1 Preview" — NO Ollama logo!) + Update Popover + Theme Toggle */}
+            <div ref={modelPopoverRef} className="relative mt-3 flex items-center gap-1.5">
+              {/* Floating Liquid Glass Model & Update Popover */}
+              <AnimatePresence>
+                {modelPopoverOpen ? (
+                  <motion.div
+                    initial={reduceMotion ? { opacity: 0 } : { opacity: 0, y: 6, scale: 0.96 }}
+                    animate={{ opacity: 1, y: 0, scale: 1 }}
+                    exit={reduceMotion ? { opacity: 0 } : { opacity: 0, y: 4, scale: 0.97 }}
+                    transition={
+                      reduceMotion
+                        ? { duration: 0.14 }
+                        : { type: "spring", bounce: 0, duration: 0.26 }
+                    }
+                    style={{ transformOrigin: "bottom left" }}
+                    className="liquid-glass-panel absolute bottom-[52px] left-0 z-40 flex w-[264px] flex-col gap-3 rounded-2xl p-3.5"
+                  >
+                    <div className="flex items-center justify-between gap-2">
+                      <span className="text-[11px] font-medium uppercase tracking-[0.05em] text-[var(--text-muted)]">
+                        Local Engine
                       </span>
-                    </button>
-                    {sessions.length > 1 ? (
                       <button
                         type="button"
-                        onClick={() => deleteSession(sess.id)}
-                        aria-label={`Delete ${sess.title}`}
-                        className="flex size-6 shrink-0 items-center justify-center rounded-md text-[var(--text-muted)] opacity-0 transition-opacity duration-150 hover:bg-[var(--bg-well-hover)] hover:text-[var(--text-primary)] group-hover:opacity-100 focus-visible:opacity-100"
+                        onClick={() => void checkModelUpdates()}
+                        disabled={isCheckingModelUpdate}
+                        aria-label="Check for model updates"
+                        className="flex items-center gap-1 rounded-md px-1.5 py-0.5 text-[11px] text-[var(--text-secondary)] hover:bg-[var(--bg-well-hover)] hover:text-[var(--text-primary)]"
                       >
-                        <Trash2 className="size-3" />
+                        <RefreshCw
+                          className={cn(
+                            "size-3",
+                            isCheckingModelUpdate && "animate-spin"
+                          )}
+                        />
+                        <span>{isCheckingModelUpdate ? "Checking…" : "Check"}</span>
                       </button>
-                    ) : null}
-                  </div>
-                );
-              })
-            )}
-          </div>
+                    </div>
 
-          {/* Footer: Local Engine + Light/Dark Mode Toggle */}
-          <div className="mt-3 flex items-center gap-1.5">
-            <button
-              type="button"
-              onClick={() => setView("onboarding")}
-              className="tactile-press flex min-w-0 flex-1 items-center gap-2.5 rounded-xl border border-[var(--border-subtle)] bg-[var(--bg-well)] p-2 text-left hover:bg-[var(--bg-well-hover)]"
-            >
-              <div className="flex size-7 shrink-0 items-center justify-center rounded-lg bg-[var(--bg-surface)]/80">
-                <BrandIcon brand="ollama" className="size-3.5" />
-              </div>
-              <div className="flex min-w-0 flex-1 flex-col">
-                <span className="truncate font-mono text-[10.5px] font-medium text-[var(--text-primary)]">
-                  frame-1-preview-4b
-                </span>
-                <div className="flex items-center gap-1.5 text-[10.5px] text-[var(--text-muted)]">
-                  <span
-                    className={
-                      hardware?.ollamaRunning
-                        ? "size-1.5 rounded-full bg-[var(--accent-emerald)]"
-                        : "size-1.5 rounded-full bg-[var(--accent-primary)]"
-                    }
-                  />
-                  <span className="font-mono tabular-nums">
-                    {selectedQuant}
+                    {/* Models following exact Preview / Stable priority rule */}
+                    <div className="flex flex-col gap-1">
+                      {(visibleModels.length > 0 ? visibleModels : [activeLocalModel]).map(
+                        (model) => {
+                          const isCurrent = model.id === activeLocalModel.id;
+                          const isInstalledTag = modelStatus?.installedOllamaTags?.some((t) =>
+                            t.startsWith(model.ollamaTag)
+                          );
+                          return (
+                            <button
+                              key={model.id}
+                              type="button"
+                              onClick={() => {
+                                setSelectedModelId(model.id);
+                                if (!isInstalledTag) {
+                                  setModelPopoverOpen(false);
+                                  setView("onboarding");
+                                  void installSelectedModel(model.id, selectedQuant);
+                                }
+                              }}
+                              className={cn(
+                                "flex items-center justify-between gap-2 rounded-xl border px-2.5 py-2 text-left transition-colors duration-150",
+                                isCurrent
+                                  ? "border-[var(--accent-primary)]/40 bg-[var(--accent-primary-soft)]"
+                                  : "border-transparent hover:bg-[var(--bg-well)]"
+                              )}
+                            >
+                              <div className="flex min-w-0 flex-col">
+                                <span className="truncate text-xs font-medium text-[var(--text-primary)]">
+                                  {model.displayName}
+                                </span>
+                                <span className="font-mono text-[10px] tabular-nums text-[var(--text-muted)]">
+                                  v{model.version} · {selectedQuant}
+                                </span>
+                              </div>
+                              {isCurrent && !modelStatus?.updateAvailable ? (
+                                <Check className="size-3.5 shrink-0 text-[var(--accent-emerald)]" />
+                              ) : !isInstalledTag ? (
+                                <Download className="size-3.5 shrink-0 text-[var(--accent-primary)]" />
+                              ) : null}
+                            </button>
+                          );
+                        }
+                      )}
+                    </div>
+
+                    {/* Status & 1-Click Update CTA */}
+                    <div className="flex items-center justify-between gap-2 border-t border-[var(--border-subtle)] pt-2.5 text-[11px]">
+                      {modelStatus?.updateAvailable ? (
+                        <Button
+                          size="sm"
+                          onClick={() => {
+                            setModelPopoverOpen(false);
+                            setView("onboarding");
+                            void installSelectedModel(activeLocalModel.id, selectedQuant);
+                          }}
+                          className="h-8 w-full rounded-xl bg-[var(--accent-primary)] text-xs font-medium text-[var(--primary-foreground)] hover:bg-[var(--accent-primary-hover)]"
+                        >
+                          <Download data-icon="inline-start" />
+                          Update to v{modelStatus.latestVersion}
+                        </Button>
+                      ) : (
+                        <>
+                          <span className="flex items-center gap-1.5 text-[var(--accent-emerald)]">
+                            <Check className="size-3.5" />
+                            Up to date
+                          </span>
+                          <button
+                            type="button"
+                            onClick={() => {
+                              setModelPopoverOpen(false);
+                              setView("onboarding");
+                            }}
+                            className="text-[var(--text-muted)] hover:text-[var(--text-primary)]"
+                          >
+                            Change variant
+                          </button>
+                        </>
+                      )}
+                    </div>
+
+                    {/* App Auto-Update Row (when available) */}
+                    {appUpdate.available ? (
+                      <div className="border-t border-[var(--border-subtle)] pt-2.5">
+                        <Button
+                          size="sm"
+                          disabled={appUpdate.installing}
+                          onClick={() => void installAppUpdate()}
+                          className="h-8 w-full rounded-xl bg-[var(--accent-apple)] text-xs font-medium text-white hover:opacity-92"
+                        >
+                          {appUpdate.installing
+                            ? `Updating Frame (${appUpdate.progress}%)…`
+                            : `Update Frame v${appUpdate.version}`}
+                        </Button>
+                      </div>
+                    ) : null}
+                  </motion.div>
+                ) : null}
+              </AnimatePresence>
+
+              {/* Bottom-Left Model Button (NO Ollama Logo — Clean Frame 1 Preview!) */}
+              <button
+                type="button"
+                onClick={handleToggleModelPopover}
+                className="tactile-press flex min-w-0 flex-1 items-center gap-2.5 rounded-xl border border-[var(--border-subtle)] bg-[var(--bg-well)] px-2.5 py-2 text-left hover:bg-[var(--bg-well-hover)]"
+              >
+                <span
+                  className={cn(
+                    "size-2 shrink-0 rounded-full",
+                    modelStatus?.updateAvailable || appUpdate.available
+                      ? "bg-[var(--accent-primary)]"
+                      : hardware?.ollamaRunning
+                        ? "bg-[var(--accent-emerald)]"
+                        : "bg-[var(--text-muted)]"
+                  )}
+                />
+                <div className="flex min-w-0 flex-1 flex-col">
+                  <span className="truncate text-xs font-medium text-[var(--text-primary)]">
+                    {activeLocalModel.displayName}
+                  </span>
+                  <span className="font-mono text-[10px] tabular-nums text-[var(--text-muted)]">
+                    {modelStatus?.updateAvailable
+                      ? "Update available"
+                      : `${selectedQuant} · Local`}
                   </span>
                 </div>
-              </div>
-            </button>
+                <ChevronDown
+                  className={cn(
+                    "size-3.5 shrink-0 text-[var(--text-muted)] transition-transform duration-150 ease-[var(--ease-out)]",
+                    modelPopoverOpen && "rotate-180"
+                  )}
+                />
+              </button>
 
-            <Tooltip>
-              <TooltipTrigger
-                render={
-                  <Button
-                    variant="ghost"
-                    size="icon-sm"
-                    onClick={toggleTheme}
-                    aria-label={theme === "light" ? "Switch to dark mode" : "Switch to light mode"}
-                    className="size-11 shrink-0 rounded-xl border border-[var(--border-subtle)] bg-[var(--bg-well)] text-[var(--text-secondary)] hover:bg-[var(--bg-well-hover)] hover:text-[var(--text-primary)]"
-                  >
-                    {theme === "light" ? (
-                      <Moon className="size-4" />
-                    ) : (
-                      <Sun className="size-4" />
-                    )}
-                  </Button>
-                }
-              />
-              <TooltipContent>
-                {theme === "light" ? "Dark Mode" : "Light Mode"}
-              </TooltipContent>
-            </Tooltip>
-          </div>
-        </aside>
-      ) : null}
+              <Tooltip>
+                <TooltipTrigger
+                  render={
+                    <Button
+                      variant="ghost"
+                      size="icon-sm"
+                      onClick={toggleTheme}
+                      aria-label={theme === "light" ? "Switch to dark mode" : "Switch to light mode"}
+                      className="size-11 shrink-0 rounded-xl border border-[var(--border-subtle)] bg-[var(--bg-well)] text-[var(--text-secondary)] hover:bg-[var(--bg-well-hover)] hover:text-[var(--text-primary)]"
+                    >
+                      {theme === "light" ? (
+                        <Moon className="size-4" />
+                      ) : (
+                        <Sun className="size-4" />
+                      )}
+                    </Button>
+                  }
+                />
+                <TooltipContent>
+                  {theme === "light" ? "Dark Mode" : "Light Mode"}
+                </TooltipContent>
+              </Tooltip>
+            </div>
+          </motion.aside>
+        ) : null}
+      </AnimatePresence>
 
       {/* Main Studio Stage */}
       <div className="relative flex min-w-0 flex-1 flex-col">
@@ -692,14 +992,14 @@ export function StudioView() {
             </div>
 
             <div className="flex shrink-0 items-center gap-2">
-              {/* Brand-Tabbed Model Selector (Claude / Gemini / OpenAI logo tabs + clean single-word model names) */}
+              {/* Brand-Tabbed Model Selector with Sliding layoutId Spring */}
               <DropdownMenu>
                 <DropdownMenuTrigger
                   render={
                     <Button
                       variant="ghost"
                       size="sm"
-                      className="h-9 gap-2 rounded-xl border border-[var(--border-subtle)] bg-[var(--bg-surface)]/75 px-3 text-xs font-medium text-[var(--text-primary)] hover:bg-[var(--bg-surface)]"
+                      className="h-9 gap-2 rounded-xl border border-[var(--border-subtle)] bg-[var(--bg-surface)]/80 px-3 text-xs font-medium text-[var(--text-primary)] hover:bg-[var(--bg-surface)]"
                     />
                   }
                 >
@@ -712,7 +1012,6 @@ export function StudioView() {
                   align="end"
                   className="liquid-glass-panel w-[228px] rounded-2xl p-2"
                 >
-                  {/* Brand Logo Switcher Row */}
                   <div
                     role="tablist"
                     aria-label="Model family"
@@ -733,20 +1032,27 @@ export function StudioView() {
                             e.stopPropagation();
                             setBrandTab(tab.id);
                           }}
-                          className={cn(
-                            "tactile-press flex h-9 items-center justify-center rounded-lg border transition-[background-color,box-shadow,border-color] duration-150",
-                            active
-                              ? "border-[var(--seg-active-border)] bg-[var(--seg-active-bg)] shadow-[var(--seg-active-shadow)]"
-                              : "border-transparent opacity-65 hover:opacity-100"
-                          )}
+                          className="relative flex h-9 items-center justify-center rounded-lg"
                         >
-                          <ModelBrandIcon family={tab.id} className="size-4" />
+                          {active ? (
+                            <motion.span
+                              layoutId="brand-tab-pill"
+                              transition={{ type: "spring", stiffness: 480, damping: 36 }}
+                              className="absolute inset-0 rounded-lg border border-[var(--seg-active-border)] bg-[var(--seg-active-bg)] shadow-[var(--seg-active-shadow)]"
+                            />
+                          ) : null}
+                          <ModelBrandIcon
+                            family={tab.id}
+                            className={cn(
+                              "relative z-10 size-4 transition-opacity duration-150",
+                              active ? "opacity-100" : "opacity-60 hover:opacity-95"
+                            )}
+                          />
                         </button>
                       );
                     })}
                   </div>
 
-                  {/* Filtered Models (Clean single name, exact requested order) */}
                   <DropdownMenuGroup className="flex flex-col gap-0.5">
                     {brandFilteredModels.map((m) => {
                       const isSelected = targetModel === m.name;
@@ -772,33 +1078,47 @@ export function StudioView() {
                 </DropdownMenuContent>
               </DropdownMenu>
 
-              {/* Output Stack Segmented Control (Crisp full-fill active pill) */}
-              <ToggleGroup
-                value={[stack]}
-                onValueChange={(values) => {
-                  const next = values[0] as TechStackId | undefined;
-                  if (next) setStack(next);
-                }}
+              {/* Output Stack Segmented Control with Sliding layoutId Apple Spring */}
+              <div
+                role="radiogroup"
+                aria-label="Output Stack"
                 className="hidden items-center gap-0.5 rounded-xl bg-[var(--seg-track-bg)] p-1 lg:flex"
               >
-                {TECH_STACKS.map((s) => (
-                  <ToggleGroupItem
-                    key={s.id}
-                    value={s.id}
-                    aria-label={s.label}
-                    className="tactile-press flex h-7.5 items-center gap-1.5 rounded-[9px] border border-transparent bg-transparent px-3 text-xs text-[var(--text-secondary)] hover:text-[var(--text-primary)] data-[pressed]:border-[var(--seg-active-border)] data-[pressed]:bg-[var(--seg-active-bg)] data-[pressed]:font-medium data-[pressed]:text-[var(--text-primary)] data-[pressed]:shadow-[var(--seg-active-shadow)]"
-                  >
-                    <BrandIcon brand={s.brand} className="size-3.5" />
-                    <span>{s.shortLabel}</span>
-                  </ToggleGroupItem>
-                ))}
-              </ToggleGroup>
+                {TECH_STACKS.map((s) => {
+                  const isActive = stack === s.id;
+                  return (
+                    <button
+                      key={s.id}
+                      type="button"
+                      role="radio"
+                      aria-checked={isActive}
+                      onClick={() => setStack(s.id)}
+                      className={cn(
+                        "relative flex h-7.5 items-center gap-1.5 rounded-[9px] px-3 text-xs transition-colors duration-150",
+                        isActive
+                          ? "font-medium text-[var(--text-primary)]"
+                          : "text-[var(--text-secondary)] hover:text-[var(--text-primary)]"
+                      )}
+                    >
+                      {isActive ? (
+                        <motion.span
+                          layoutId="stack-active-pill"
+                          transition={{ type: "spring", stiffness: 460, damping: 36 }}
+                          className="absolute inset-0 rounded-[9px] border border-[var(--seg-active-border)] bg-[var(--seg-active-bg)] shadow-[var(--seg-active-shadow)]"
+                        />
+                      ) : null}
+                      <BrandIcon brand={s.brand} className="relative z-10 size-3.5" />
+                      <span className="relative z-10">{s.shortLabel}</span>
+                    </button>
+                  );
+                })}
+              </div>
 
               {/* Deep Blueprint (A-Z) Switch */}
               <Tooltip>
                 <TooltipTrigger
                   render={
-                    <label className="flex h-9 cursor-pointer items-center gap-2 rounded-xl border border-[var(--border-subtle)] bg-[var(--bg-surface)]/65 px-2.5 text-xs text-[var(--text-secondary)] hover:bg-[var(--bg-surface)]">
+                    <label className="flex h-9 cursor-pointer items-center gap-2 rounded-xl border border-[var(--border-subtle)] bg-[var(--bg-surface)]/70 px-2.5 text-xs text-[var(--text-secondary)] hover:bg-[var(--bg-surface)]">
                       <Switch
                         checked={deepBlueprint}
                         onCheckedChange={setDeepBlueprint}
@@ -826,7 +1146,7 @@ export function StudioView() {
                         "size-9 rounded-xl border",
                         critiqueMode
                           ? "border-[var(--accent-primary)]/50 bg-[var(--accent-primary-soft)] text-[var(--accent-primary)]"
-                          : "border-[var(--border-subtle)] bg-[var(--bg-surface)]/65 text-[var(--text-secondary)] hover:bg-[var(--bg-surface)]"
+                          : "border-[var(--border-subtle)] bg-[var(--bg-surface)]/70 text-[var(--text-secondary)] hover:bg-[var(--bg-surface)]"
                       )}
                     >
                       <ShieldAlert />
@@ -844,7 +1164,7 @@ export function StudioView() {
                 size="sm"
                 onClick={toggleCommandPalette}
                 aria-label="Open Command Palette"
-                className="h-9 gap-1 rounded-xl border border-[var(--border-subtle)] bg-[var(--bg-surface)]/65 px-2.5 font-mono text-[11px] text-[var(--text-secondary)] hover:bg-[var(--bg-surface)] hover:text-[var(--text-primary)]"
+                className="h-9 gap-1 rounded-xl border border-[var(--border-subtle)] bg-[var(--bg-surface)]/70 px-2.5 font-mono text-[11px] text-[var(--text-secondary)] hover:bg-[var(--bg-surface)] hover:text-[var(--text-primary)]"
               >
                 <Command data-icon="inline-start" className="size-3" />
                 <span>K</span>
@@ -862,22 +1182,38 @@ export function StudioView() {
           <div className="mx-auto flex w-full max-w-[740px] flex-col gap-7">
             {messages.length === 0 ? (
               <div className="flex flex-col items-center gap-9 pt-14 text-center">
-                {/* Clean Centered Sentient Greeting (NO banner pill above!) */}
-                <div className="flex flex-col items-center gap-2.5">
-                  <h1 className="font-editorial text-balance text-[48px] leading-[1.05] text-[var(--text-primary)]">
-                    {greeting.headline}
-                  </h1>
-                  <p className="max-w-md text-pretty text-sm leading-[1.55] text-[var(--text-secondary)]">
-                    {greeting.subtitle}
-                  </p>
-                </div>
+                {/* Dynamic Rotating Sentient Greeting (Smooth crossfade on new spec) */}
+                <AnimatePresence mode="wait">
+                  <motion.div
+                    key={greetingIndex}
+                    initial={reduceMotion ? { opacity: 0 } : { opacity: 0, y: 8 }}
+                    animate={{ opacity: 1, y: 0 }}
+                    exit={reduceMotion ? { opacity: 0 } : { opacity: 0, y: -6 }}
+                    transition={{ duration: 0.26, ease: [0.23, 1, 0.32, 1] }}
+                    className="flex flex-col items-center gap-2.5"
+                  >
+                    <h1 className="font-editorial text-balance text-[48px] leading-[1.05] text-[var(--text-primary)]">
+                      {greeting.headline}
+                    </h1>
+                    <p className="max-w-md text-pretty text-sm leading-[1.55] text-[var(--text-secondary)]">
+                      {greeting.subtitle}
+                    </p>
+                  </motion.div>
+                </AnimatePresence>
 
-                {/* Minimalist Centered Starter Cards */}
+                {/* Staggered Starter Cards */}
                 <div className="grid w-full gap-3 sm:grid-cols-3">
-                  {STARTER_PROMPTS.map((starter) => (
-                    <button
+                  {STARTER_PROMPTS.map((starter, idx) => (
+                    <motion.button
                       key={starter.title}
                       type="button"
+                      initial={reduceMotion ? { opacity: 0 } : { opacity: 0, y: 10 }}
+                      animate={{ opacity: 1, y: 0 }}
+                      transition={{
+                        duration: 0.28,
+                        delay: reduceMotion ? 0 : idx * 0.045,
+                        ease: [0.23, 1, 0.32, 1],
+                      }}
                       onClick={() => handleStarterClick(starter)}
                       className="surface-card hover-lift flex flex-col items-start gap-1.5 rounded-2xl p-4 text-left hover:border-[var(--accent-primary)]/35"
                     >
@@ -897,14 +1233,20 @@ export function StudioView() {
                       <p className="text-pretty text-xs leading-[1.45] text-[var(--text-muted)]">
                         {starter.detail}
                       </p>
-                    </button>
+                    </motion.button>
                   ))}
                 </div>
               </div>
             ) : (
               messages.map((msg) =>
                 msg.role === "user" ? (
-                  <article key={msg.id} className="flex flex-col items-end gap-1.5">
+                  <motion.article
+                    key={msg.id}
+                    initial={reduceMotion ? { opacity: 0 } : { opacity: 0, y: 6 }}
+                    animate={{ opacity: 1, y: 0 }}
+                    transition={{ duration: 0.2, ease: [0.23, 1, 0.32, 1] }}
+                    className="flex flex-col items-end gap-1.5"
+                  >
                     <div className="flex items-center gap-2 pr-1">
                       <span className="font-mono text-[11px] tabular-nums text-[var(--text-muted)]">
                         {formatTime(msg.createdAt)}
@@ -918,7 +1260,7 @@ export function StudioView() {
                         {msg.rawContent}
                       </p>
                     </div>
-                  </article>
+                  </motion.article>
                 ) : (
                   <AssistantMessageBlock
                     key={msg.id}

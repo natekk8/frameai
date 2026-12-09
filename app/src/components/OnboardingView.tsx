@@ -1,59 +1,57 @@
-import { useEffect, useState } from "react";
-import { motion, useReducedMotion } from "motion/react";
+import { AnimatePresence, motion, useReducedMotion } from "motion/react";
 import {
   ArrowRight,
-  Check,
-  ChevronDown,
   Cpu,
-  Download,
-  FolderOpen,
-  LoaderCircle,
   Moon,
   RefreshCw,
   Sun,
 } from "lucide-react";
 import { BrandIcon } from "@/components/BrandIcon";
 import { FrameMark } from "@/components/FrameMark";
-import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
-import { Input } from "@/components/ui/input";
-import { Separator } from "@/components/ui/separator";
-import { Skeleton } from "@/components/ui/skeleton";
-import { ToggleGroup, ToggleGroupItem } from "@/components/ui/toggle-group";
 import { QUANT_PROFILES, type QuantProfileId } from "@/lib/models";
 import { cn } from "@/lib/utils";
-import { useFrameStore } from "@/store/useFrameStore";
+import { isTauriRuntime, useFrameStore } from "@/store/useFrameStore";
 
 const QUANT_LIST: QuantProfileId[] = ["Q4_K_M", "Q5_K_M", "Q8_0"];
+
+function formatGb(bytes?: number): string {
+  if (!bytes) return "";
+  return `${(bytes / (1024 * 1024 * 1024)).toFixed(1)} GB`;
+}
 
 export function OnboardingView() {
   const {
     theme,
+    onboardingStage,
     hardware,
-    isScanningHardware,
-    hardwareError,
     selectedQuant,
-    ggufDir,
-    isInitializingModel,
-    setupProgress,
+    selectedModelId,
+    modelStatus,
+    activeProgress,
     setupError,
     toggleTheme,
     setSelectedQuant,
-    setGgufDir,
+    setSelectedModelId,
     setView,
-    scanHardware,
-    initializeModel,
-    openOllamaInstaller,
+    bootstrapApp,
+    installSelectedModel,
   } = useFrameStore();
 
-  const [showWeightsPath, setShowWeightsPath] = useState(false);
   const reduceMotion = useReducedMotion();
 
-  useEffect(() => {
-    void scanHardware();
-  }, [scanHardware]);
+  const visibleModels = modelStatus?.visibleModels ?? [];
+  const activeEntry =
+    visibleModels.find((m) => m.id === selectedModelId) ??
+    modelStatus?.activeModel ?? {
+      id: "frame-1-preview",
+      displayName: "Frame 1 Preview",
+      version: "1.0.0-preview.1",
+      isPreview: true,
+      ollamaTag: "frame-1-preview-4b",
+      quants: {},
+    };
 
-  const activeQuantMeta = QUANT_PROFILES[selectedQuant];
   const gpuBrand =
     hardware?.isAppleSilicon
       ? "apple"
@@ -61,22 +59,11 @@ export function OnboardingView() {
         ? "nvidia"
         : null;
 
-  const stepHardwareDone = Boolean(hardware && !isScanningHardware);
-  const stepRuntimeDone = Boolean(hardware?.ollamaRunning && hardware?.modelInstalled);
-
-  const steps = [
-    { label: "Hardware", done: stepHardwareDone, active: !stepHardwareDone },
-    {
-      label: "Runtime",
-      done: stepRuntimeDone,
-      active: stepHardwareDone && !stepRuntimeDone,
-    },
-    { label: "Studio", done: false, active: stepRuntimeDone },
-  ];
+  const progressPct = Math.max(0, Math.min(100, activeProgress?.progress ?? 6));
 
   return (
     <main className="studio-ambient-canvas relative flex h-screen w-full items-center justify-center overflow-y-auto px-6 py-10">
-      {/* Subtle Light/Dark Mode Switcher */}
+      {/* Theme Toggle */}
       <div className="absolute right-5 top-5">
         <Button
           variant="ghost"
@@ -89,18 +76,14 @@ export function OnboardingView() {
         </Button>
       </div>
 
-      <motion.div
-        initial={reduceMotion ? { opacity: 0 } : { opacity: 0, scale: 0.965, y: 10 }}
-        animate={{ opacity: 1, scale: 1, y: 0 }}
-        transition={
-          reduceMotion
-            ? { duration: 0.18, ease: "easeOut" }
-            : { type: "spring", bounce: 0, duration: 0.44 }
-        }
-        className="flex w-full max-w-[520px] flex-col gap-6"
-      >
-        {/* Centered Editorial Brand Identity */}
-        <div className="flex flex-col items-center gap-3 text-center">
+      <div className="flex w-full max-w-[500px] flex-col items-center gap-7">
+        {/* Centered Brand Emblem & Sentient Wordmark */}
+        <motion.div
+          initial={reduceMotion ? { opacity: 0 } : { opacity: 0, y: 6 }}
+          animate={{ opacity: 1, y: 0 }}
+          transition={{ duration: 0.36, ease: [0.23, 1, 0.32, 1] }}
+          className="flex flex-col items-center gap-3 text-center"
+        >
           <FrameMark size="lg" />
           <div className="flex flex-col gap-1">
             <h1 className="font-editorial text-balance text-[46px] leading-[1.02] text-[var(--text-primary)]">
@@ -110,186 +93,213 @@ export function OnboardingView() {
               Local UI/UX Architecture Studio
             </p>
           </div>
-        </div>
+        </motion.div>
 
-        {/* Liquid Glass Environment Calibration Card */}
-        <section
-          aria-label="Runtime Environment Calibration"
-          className="liquid-glass-panel flex flex-col gap-5 rounded-[26px] p-6"
-        >
-          {/* Centered 3-Step Readiness Bar */}
-          <div className="flex items-center justify-between gap-2 rounded-2xl border border-[var(--border-subtle)] bg-[var(--bg-well)] px-4 py-2.5">
-            {steps.map((step, i) => (
-              <div key={step.label} className="flex items-center gap-2">
-                <span
-                  className={cn(
-                    "flex size-5 items-center justify-center rounded-full font-mono text-[10px] tabular-nums",
-                    step.done
-                      ? "bg-[var(--accent-emerald)]/15 text-[var(--accent-emerald)]"
-                      : step.active
-                        ? "bg-[var(--accent-primary-soft)] text-[var(--accent-primary)]"
-                        : "bg-[var(--bg-well-hover)] text-[var(--text-muted)]"
-                  )}
-                >
-                  {step.done ? <Check className="size-3" /> : i + 1}
-                </span>
-                <span
-                  className={cn(
-                    "text-xs",
-                    step.done || step.active
-                      ? "font-medium text-[var(--text-primary)]"
-                      : "text-[var(--text-muted)]"
-                  )}
-                >
-                  {step.label}
-                </span>
-              </div>
-            ))}
-          </div>
-
-          {/* Header Row */}
-          <div className="flex items-center justify-between gap-3">
-            <div className="flex min-w-0 flex-col gap-0.5">
-              <h2 className="text-sm font-medium tracking-[-0.01em] text-[var(--text-primary)]">
-                Hardware &amp; Engine
-              </h2>
-              <p className="text-xs text-[var(--text-muted)]">
-                Calibrated for{" "}
-                <span className="font-mono text-[var(--text-secondary)]">
-                  frame-1-preview-4b
-                </span>
-              </p>
-            </div>
-            <Button
-              variant="ghost"
-              size="icon-sm"
-              onClick={() => void scanHardware()}
-              disabled={isScanningHardware || isInitializingModel}
-              aria-label="Rescan local hardware"
-              className="size-9 rounded-full text-[var(--text-secondary)] hover:bg-[var(--bg-well-hover)] hover:text-[var(--text-primary)]"
+        {/* Animated Stage Container */}
+        <AnimatePresence mode="wait">
+          {/* STAGE 1 & 3: Pure Minimalist Progress Bar (Checking / Installing Ollama / Installing Model) */}
+          {onboardingStage === "checking" ||
+          onboardingStage === "installing_ollama" ||
+          onboardingStage === "installing_model" ? (
+            <motion.section
+              key={onboardingStage}
+              initial={reduceMotion ? { opacity: 0 } : { opacity: 0, scale: 0.96, y: 8 }}
+              animate={{ opacity: 1, scale: 1, y: 0 }}
+              exit={reduceMotion ? { opacity: 0 } : { opacity: 0, scale: 0.97, y: -6 }}
+              transition={
+                reduceMotion
+                  ? { duration: 0.16 }
+                  : { type: "spring", bounce: 0, duration: 0.38 }
+              }
+              aria-label="Installation Progress"
+              className="liquid-glass-panel flex w-full flex-col items-center gap-5 rounded-[26px] px-7 py-8 text-center"
             >
-              <RefreshCw className={isScanningHardware ? "animate-spin" : undefined} />
-            </Button>
-          </div>
-
-          {/* Hardware Telemetry Well */}
-          {isScanningHardware && !hardware ? (
-            <div className="flex flex-col gap-3 rounded-2xl border border-[var(--border-subtle)] bg-[var(--bg-well)] p-4">
-              <div className="grid grid-cols-2 gap-3">
-                <Skeleton className="h-9 rounded-lg" />
-                <Skeleton className="h-9 rounded-lg" />
+              <div className="flex flex-col gap-1">
+                <h2 className="text-sm font-medium text-[var(--text-primary)]">
+                  {onboardingStage === "checking"
+                    ? "Checking Environment"
+                    : onboardingStage === "installing_ollama"
+                      ? "Installing Local Runtime"
+                      : `Installing ${activeEntry.displayName}`}
+                </h2>
+                <p className="font-mono text-xs tabular-nums text-[var(--text-muted)]">
+                  {activeProgress?.message ??
+                    (onboardingStage === "checking"
+                      ? "Scanning hardware and models…"
+                      : "Preparing…")}
+                  {activeProgress?.downloadedMb && activeProgress?.totalMb
+                    ? ` · ${activeProgress.downloadedMb.toFixed(0)} / ${activeProgress.totalMb.toFixed(0)} MB`
+                    : ""}
+                </p>
               </div>
-              <Skeleton className="h-12 w-full rounded-lg" />
-            </div>
-          ) : hardware ? (
-            <div className="flex flex-col gap-4">
-              <div className="grid grid-cols-2 gap-x-4 gap-y-3.5 rounded-2xl border border-[var(--border-subtle)] bg-[var(--bg-well)] p-4">
-                <div className="flex min-w-0 flex-col gap-1">
-                  <span className="text-[10.5px] font-medium uppercase tracking-[0.06em] text-[var(--text-muted)]">
-                    Accelerator
+
+              {/* Smooth Animated Liquid Glass Progress Bar */}
+              <div className="flex w-full flex-col gap-2">
+                <div className="h-2 w-full overflow-hidden rounded-full bg-[var(--seg-track-bg)] p-[1px]">
+                  <motion.div
+                    className="h-full rounded-full bg-[var(--accent-primary)]"
+                    initial={{ width: "4%" }}
+                    animate={{
+                      width:
+                        onboardingStage === "checking"
+                          ? "35%"
+                          : `${progressPct}%`,
+                    }}
+                    transition={{ type: "spring", stiffness: 180, damping: 26 }}
+                  />
+                </div>
+                {onboardingStage !== "checking" ? (
+                  <span className="font-mono text-[11px] tabular-nums text-[var(--text-secondary)]">
+                    {progressPct}%
                   </span>
-                  <div className="flex min-w-0 items-center gap-2">
+                ) : null}
+              </div>
+            </motion.section>
+          ) : onboardingStage === "error" ? (
+            <motion.section
+              key="error"
+              initial={{ opacity: 0, scale: 0.97 }}
+              animate={{ opacity: 1, scale: 1 }}
+              exit={{ opacity: 0 }}
+              transition={{ duration: 0.2, ease: [0.23, 1, 0.32, 1] }}
+              className="liquid-glass-panel flex w-full flex-col items-center gap-4 rounded-[26px] p-6 text-center"
+            >
+              <p className="text-xs leading-[1.55] text-red-600 dark:text-red-200">
+                {setupError ?? "Setup could not complete."}
+              </p>
+              <div className="flex items-center gap-2.5">
+                <Button
+                  onClick={() => void bootstrapApp()}
+                  className="h-10 rounded-xl bg-[var(--accent-primary)] px-4 text-xs font-medium text-[var(--primary-foreground)]"
+                >
+                  <RefreshCw data-icon="inline-start" />
+                  Retry
+                </Button>
+                <Button
+                  variant="outline"
+                  onClick={() => setView("studio")}
+                  className="h-10 rounded-xl border-[var(--border-subtle)] bg-[var(--bg-surface)] px-4 text-xs"
+                >
+                  Open Studio
+                </Button>
+              </div>
+            </motion.section>
+          ) : (
+            /* STAGE 2: Choose Model (if both preview & stable) & Quantization Recommended for PC */
+            <motion.section
+              key="choose_model"
+              initial={reduceMotion ? { opacity: 0 } : { opacity: 0, scale: 0.96, y: 10 }}
+              animate={{ opacity: 1, scale: 1, y: 0 }}
+              exit={reduceMotion ? { opacity: 0 } : { opacity: 0, scale: 0.97, y: -8 }}
+              transition={
+                reduceMotion
+                  ? { duration: 0.18 }
+                  : { type: "spring", bounce: 0, duration: 0.42 }
+              }
+              aria-label="Choose Model Precision"
+              className="liquid-glass-panel flex w-full flex-col gap-5 rounded-[26px] p-6"
+            >
+              {/* Detected Hardware Compact Pill Row */}
+              {hardware ? (
+                <div className="flex items-center justify-between gap-3 rounded-2xl border border-[var(--border-subtle)] bg-[var(--bg-well)] px-4 py-3">
+                  <div className="flex min-w-0 items-center gap-2.5">
                     {gpuBrand ? (
                       <BrandIcon
                         brand={gpuBrand}
-                        className={gpuBrand === "nvidia" ? "h-3 w-auto" : "size-3.5"}
+                        className={gpuBrand === "nvidia" ? "h-3 w-auto" : "size-4"}
                       />
                     ) : (
-                      <Cpu className="size-3.5 shrink-0 text-[var(--text-secondary)]" />
+                      <Cpu className="size-4 shrink-0 text-[var(--text-secondary)]" />
                     )}
-                    <span className="truncate text-xs font-medium text-[var(--text-primary)]">
-                      {hardware.gpuName}
-                    </span>
+                    <div className="flex min-w-0 flex-col">
+                      <span className="truncate text-xs font-medium text-[var(--text-primary)]">
+                        {hardware.gpuName}
+                      </span>
+                      <span className="font-mono text-[11px] tabular-nums text-[var(--text-muted)]">
+                        {hardware.vramTotalGb !== null
+                          ? `${hardware.vramTotalGb.toFixed(1)} GB VRAM`
+                          : "Unified"}{" "}
+                        · {hardware.totalRamGb.toFixed(0)} GB RAM
+                      </span>
+                    </div>
+                  </div>
+                  <span className="shrink-0 rounded-full bg-[var(--accent-primary-soft)] px-2.5 py-1 font-mono text-[10.5px] font-medium text-[var(--accent-primary)]">
+                    {hardware.recommended.quant}
+                  </span>
+                </div>
+              ) : null}
+
+              {/* Model Channel Selector (Shown when BOTH preview + older stable exist per exact rule) */}
+              {visibleModels.length > 1 ? (
+                <div className="flex flex-col gap-2">
+                  <span className="text-xs font-medium text-[var(--text-secondary)]">
+                    Release Channel
+                  </span>
+                  <div className="grid grid-cols-2 gap-1.5 rounded-2xl bg-[var(--seg-track-bg)] p-1">
+                    {visibleModels.map((model) => {
+                      const active = model.id === activeEntry.id;
+                      return (
+                        <button
+                          key={model.id}
+                          type="button"
+                          onClick={() => setSelectedModelId(model.id)}
+                          className="relative flex h-10 items-center justify-center gap-1.5 rounded-xl px-3 text-xs font-medium"
+                        >
+                          {active ? (
+                            <motion.span
+                              layoutId="onboarding-channel-pill"
+                              transition={{ type: "spring", stiffness: 460, damping: 36 }}
+                              className="absolute inset-0 rounded-xl border border-[var(--seg-active-border)] bg-[var(--seg-active-bg)] shadow-[var(--seg-active-shadow)]"
+                            />
+                          ) : null}
+                          <span className="relative z-10 text-[var(--text-primary)]">
+                            {model.displayName}
+                          </span>
+                        </button>
+                      );
+                    })}
                   </div>
                 </div>
+              ) : null}
 
-                <div className="flex min-w-0 flex-col gap-1">
-                  <span className="text-[10.5px] font-medium uppercase tracking-[0.06em] text-[var(--text-muted)]">
-                    Memory
-                  </span>
-                  <span className="truncate font-mono text-xs tabular-nums text-[var(--text-primary)]">
-                    {hardware.vramTotalGb !== null
-                      ? `${hardware.vramTotalGb.toFixed(1)} GB VRAM`
-                      : "Unified"}{" "}
-                    · {hardware.totalRamGb.toFixed(0)} GB RAM
-                  </span>
-                </div>
-
-                <div className="flex min-w-0 flex-col gap-1">
-                  <span className="text-[10.5px] font-medium uppercase tracking-[0.06em] text-[var(--text-muted)]">
-                    Processor
-                  </span>
-                  <span className="truncate text-xs text-[var(--text-secondary)]">
-                    {hardware.cpuName} ({hardware.cpuCores}c)
-                  </span>
-                </div>
-
-                <div className="flex min-w-0 flex-col gap-1">
-                  <span className="text-[10.5px] font-medium uppercase tracking-[0.06em] text-[var(--text-muted)]">
-                    Runtime
-                  </span>
-                  <div className="flex items-center gap-2">
-                    <BrandIcon brand="ollama" className="size-3.5" />
-                    <span
-                      className={
-                        hardware.ollamaRunning
-                          ? "size-1.5 shrink-0 rounded-full bg-[var(--accent-emerald)]"
-                          : hardware.ollamaInstalled
-                            ? "size-1.5 shrink-0 rounded-full bg-[var(--accent-primary)]"
-                            : "size-1.5 shrink-0 rounded-full bg-red-500"
-                      }
-                    />
-                    <span className="truncate text-xs text-[var(--text-secondary)]">
-                      {hardware.ollamaRunning
-                        ? hardware.modelInstalled
-                          ? "Ready"
-                          : "Running"
-                        : hardware.ollamaInstalled
-                          ? "Idle"
-                          : "Not Installed"}
-                    </span>
-                  </div>
-                </div>
-              </div>
-
-              {/* Precision Tier Segmented Selector */}
-              <div className="flex flex-col gap-2">
+              {/* Quantization Picker with Sliding layoutId Apple Spring */}
+              <div className="flex flex-col gap-2.5">
                 <div className="flex items-center justify-between gap-2">
                   <span className="text-xs font-medium text-[var(--text-secondary)]">
-                    Model Precision
+                    {activeEntry.displayName} · Choose Variant
                   </span>
-                  <Badge
-                    variant="secondary"
-                    className="rounded-full border border-[var(--border-subtle)] bg-[var(--bg-well)] px-2.5 font-mono text-[11px] tabular-nums text-[var(--text-secondary)]"
-                  >
-                    ctx {activeQuantMeta.numCtx}
-                  </Badge>
+                  <span className="font-mono text-[11px] tabular-nums text-[var(--text-muted)]">
+                    ctx {QUANT_PROFILES[selectedQuant].numCtx}
+                  </span>
                 </div>
 
-                <ToggleGroup
-                  value={[selectedQuant]}
-                  onValueChange={(values) => {
-                    const next = values[0] as QuantProfileId | undefined;
-                    if (next) setSelectedQuant(next);
-                  }}
-                  className="grid w-full grid-cols-3 gap-1.5 rounded-2xl bg-[var(--seg-track-bg)] p-1"
-                >
+                <div className="grid w-full grid-cols-3 gap-1.5 rounded-2xl bg-[var(--seg-track-bg)] p-1">
                   {QUANT_LIST.map((q) => {
                     const meta = QUANT_PROFILES[q];
-                    const isRecommended = hardware.recommended.quant === q;
+                    const isSelected = selectedQuant === q;
+                    const isRecommended = hardware?.recommended.quant === q;
+                    const assetSize = activeEntry.quants?.[q]?.sizeBytes;
+
                     return (
-                      <ToggleGroupItem
+                      <button
                         key={q}
-                        value={q}
-                        aria-label={`${q} ${meta.label}`}
-                        className="tactile-press flex h-[52px] flex-col items-center justify-center gap-0.5 rounded-xl border border-transparent bg-transparent px-2 text-xs data-[pressed]:border-[var(--seg-active-border)] data-[pressed]:bg-[var(--seg-active-bg)] data-[pressed]:shadow-[var(--seg-active-shadow)]"
+                        type="button"
+                        onClick={() => setSelectedQuant(q)}
+                        className="relative flex h-[64px] flex-col items-center justify-center gap-0.5 rounded-xl px-2 text-center"
                       >
-                        <span className="font-mono text-xs font-medium text-[var(--text-primary)]">
+                        {isSelected ? (
+                          <motion.span
+                            layoutId="onboarding-quant-pill"
+                            transition={{ type: "spring", stiffness: 460, damping: 36 }}
+                            className="absolute inset-0 rounded-xl border border-[var(--seg-active-border)] bg-[var(--seg-active-bg)] shadow-[var(--seg-active-shadow)]"
+                          />
+                        ) : null}
+                        <span className="relative z-10 font-mono text-xs font-medium text-[var(--text-primary)]">
                           {q}
                         </span>
                         <span
                           className={cn(
-                            "text-[10.5px]",
+                            "relative z-10 text-[10px]",
                             isRecommended
                               ? "font-medium text-[var(--accent-primary)]"
                               : "text-[var(--text-muted)]"
@@ -297,127 +307,41 @@ export function OnboardingView() {
                         >
                           {isRecommended ? "Recommended" : meta.label}
                         </span>
-                      </ToggleGroupItem>
+                        {assetSize ? (
+                          <span className="relative z-10 font-mono text-[9.5px] tabular-nums text-[var(--text-muted)]">
+                            {formatGb(assetSize)}
+                          </span>
+                        ) : null}
+                      </button>
                     );
                   })}
-                </ToggleGroup>
+                </div>
               </div>
-            </div>
-          ) : null}
 
-          {hardwareError ? (
-            <p className="rounded-xl border border-red-500/25 bg-red-500/10 px-3.5 py-2.5 text-xs text-red-600 dark:text-red-200">
-              {hardwareError}
-            </p>
-          ) : null}
-
-          {/* Discreet Local GGUF Override */}
-          <div className="flex flex-col gap-2">
-            <button
-              type="button"
-              onClick={() => setShowWeightsPath((v) => !v)}
-              className="flex w-fit items-center gap-1.5 rounded-md py-0.5 text-xs text-[var(--text-muted)] transition-colors duration-150 hover:text-[var(--text-primary)]"
-            >
-              <FolderOpen className="size-3.5" />
-              <span>Local weights path (optional)</span>
-              <ChevronDown
-                className={`size-3.5 transition-transform duration-150 ease-[var(--ease-out)] ${
-                  showWeightsPath ? "rotate-180" : ""
-                }`}
-              />
-            </button>
-
-            {showWeightsPath ? (
-              <div className="panel-reveal">
-                <Input
-                  value={ggufDir}
-                  onChange={(e) => setGgufDir(e.target.value)}
-                  placeholder="Auto-downloads from GitHub Releases if not found locally"
-                  className="h-10 rounded-xl border-[var(--border-subtle)] bg-[var(--bg-surface)] font-mono text-xs"
-                />
-              </div>
-            ) : null}
-          </div>
-
-          {/* Live Download / Setup Progress */}
-          {setupProgress && isInitializingModel ? (
-            <div className="panel-reveal flex flex-col gap-2 rounded-xl border border-[var(--border-subtle)] bg-[var(--bg-well)] px-3.5 py-3">
-              <div className="flex items-center justify-between gap-2 text-xs">
-                <span className="truncate text-[var(--text-secondary)]">
-                  {setupProgress.message}
-                </span>
-                <span className="font-mono tabular-nums text-[var(--text-primary)]">
-                  {setupProgress.progress}%
-                </span>
-              </div>
-              <div className="h-1.5 w-full overflow-hidden rounded-full bg-[var(--seg-track-bg)]">
-                <div
-                  className="h-full rounded-full bg-[var(--accent-primary)] transition-[width] duration-200 ease-[var(--ease-out)]"
-                  style={{ width: `${setupProgress.progress}%` }}
-                />
-              </div>
-            </div>
-          ) : null}
-
-          {setupError ? (
-            <p className="rounded-xl border border-red-500/25 bg-red-500/10 px-3.5 py-2.5 text-xs text-red-600 dark:text-red-200">
-              {setupError}
-            </p>
-          ) : null}
-
-          <Separator className="bg-[var(--border-subtle)]" />
-
-          {/* Primary Actions */}
-          <div className="flex flex-col items-center gap-3">
-            <div className="flex w-full items-center gap-2.5">
-              <Button
-                onClick={() =>
-                  stepRuntimeDone ? setView("studio") : void initializeModel()
-                }
-                disabled={isInitializingModel || isScanningHardware}
-                className="h-11 flex-1 gap-2 rounded-xl bg-[var(--accent-primary)] font-medium text-[var(--primary-foreground)] hover:bg-[var(--accent-primary-hover)]"
-              >
-                {isInitializingModel ? (
-                  <>
-                    <LoaderCircle data-icon="inline-start" className="animate-spin" />
-                    <span>Installing Runtime…</span>
-                  </>
-                ) : (
-                  <>
-                    <span>
-                      {stepRuntimeDone
-                        ? "Open Frame Studio"
-                        : "Install & Launch Frame"}
-                    </span>
-                    <ArrowRight data-icon="inline-end" />
-                  </>
-                )}
-              </Button>
-
-              {hardware && !hardware.ollamaInstalled ? (
+              {/* Primary Install CTA */}
+              <div className="flex flex-col items-center gap-2.5 pt-1">
                 <Button
-                  variant="outline"
-                  onClick={() => void openOllamaInstaller()}
-                  className="h-11 rounded-xl border-[var(--border-subtle)] bg-[var(--bg-surface)]"
+                  onClick={() => void installSelectedModel(activeEntry.id, selectedQuant)}
+                  className="h-11 w-full gap-2 rounded-xl bg-[var(--accent-primary)] font-medium text-[var(--primary-foreground)] hover:bg-[var(--accent-primary-hover)]"
                 >
-                  <Download data-icon="inline-start" />
-                  Install Ollama
+                  <span>Install {activeEntry.displayName}</span>
+                  <ArrowRight data-icon="inline-end" />
                 </Button>
-              ) : null}
-            </div>
 
-            {!stepRuntimeDone ? (
-              <button
-                type="button"
-                onClick={() => setView("studio")}
-                className="rounded-md px-2 py-1 text-xs text-[var(--text-secondary)] transition-colors duration-150 hover:text-[var(--text-primary)]"
-              >
-                Skip (already running)
-              </button>
-            ) : null}
-          </div>
-        </section>
-      </motion.div>
+                {!isTauriRuntime() ? (
+                  <button
+                    type="button"
+                    onClick={() => setView("studio")}
+                    className="rounded-md px-2 py-1 text-xs text-[var(--text-secondary)] transition-colors duration-150 hover:text-[var(--text-primary)]"
+                  >
+                    Continue to Studio
+                  </button>
+                ) : null}
+              </div>
+            </motion.section>
+          )}
+        </AnimatePresence>
+      </div>
     </main>
   );
 }

@@ -31,6 +31,11 @@ artifacts_qwen35/*
 *.gguf
 *.safetensors
 artifacts_v2/
+artifacts_qwen35/
+database/
+system/
+training/
+requirements.txt
 unsloth_compiled_cache/
 app/src-tauri/target/
 *.tsbuildinfo

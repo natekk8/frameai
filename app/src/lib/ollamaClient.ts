@@ -10,6 +10,7 @@ export interface OllamaMessage {
 const OLLAMA_CHAT_URL = "http://127.0.0.1:11434/api/chat";
 
 export async function streamOllamaChat(params: {
+  modelTag?: string;
   messages: OllamaMessage[];
   scaffold: ScaffoldConfig;
   quant: QuantProfileId;
@@ -27,7 +28,7 @@ export async function streamOllamaChat(params: {
     headers: { "Content-Type": "application/json" },
     signal: params.signal,
     body: JSON.stringify({
-      model: "frame-1-preview-4b",
+      model: params.modelTag || "frame-1-preview-4b",
       stream: true,
       options: {
         num_ctx: quantProfile.numCtx,
@@ -81,6 +82,7 @@ export async function streamOllamaChat(params: {
  * the missing directives before final card rendering.
  */
 export async function selfRepairHandoff(params: {
+  modelTag?: string;
   originalCompletion: string;
   scaffold: ScaffoldConfig;
   quant: QuantProfileId;
@@ -121,6 +123,7 @@ export async function selfRepairHandoff(params: {
   let repairedText = "";
   try {
     repairedText = await streamOllamaChat({
+      modelTag: params.modelTag,
       messages: [{ role: "user", content: repairPrompt }],
       scaffold: params.scaffold,
       quant: params.quant,

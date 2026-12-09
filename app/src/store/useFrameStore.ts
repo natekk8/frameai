@@ -11,6 +11,13 @@ import {
 
 export type ThemeMode = "light" | "dark";
 
+export type OnboardingStage =
+  | "checking"
+  | "installing_ollama"
+  | "choose_model"
+  | "installing_model"
+  | "error";
+
 export interface QuantRecommendation {
   quant: QuantProfileId;
   numCtx: number;
@@ -35,10 +42,58 @@ export interface HardwareProfile {
   recommended: QuantRecommendation;
 }
 
-export interface SetupProgress {
+export interface ProgressEvent {
   stage: string;
   message: string;
   progress: number;
+  downloadedMb?: number | null;
+  totalMb?: number | null;
+}
+
+export interface QuantAsset {
+  quant: QuantProfileId;
+  numCtx: number;
+  sizeBytes: number;
+  ggufFilename: string;
+  modelfileFilename: string;
+  ggufUrl: string;
+  modelfileUrl: string;
+}
+
+export interface ModelManifestEntry {
+  id: string;
+  displayName: string;
+  version: string;
+  isPreview: boolean;
+  ollamaTag: string;
+  releaseNotes?: string | null;
+  quants: Record<string, QuantAsset>;
+}
+
+export interface InstalledModelRecord {
+  modelId: string;
+  displayName: string;
+  version: string;
+  quant: string;
+  ollamaTag: string;
+}
+
+export interface ModelStatusReport {
+  visibleModels: ModelManifestEntry[];
+  activeModel: ModelManifestEntry | null;
+  installed: InstalledModelRecord | null;
+  installedOllamaTags: string[];
+  updateAvailable: boolean;
+  latestVersion: string | null;
+}
+
+export interface AppUpdateStatus {
+  checking: boolean;
+  available: boolean;
+  version: string | null;
+  installing: boolean;
+  progress: number;
+  error: string | null;
 }
 
 export interface StudioMessage {
@@ -74,17 +129,18 @@ export interface StudioSession {
 interface FrameState {
   theme: ThemeMode;
   view: "onboarding" | "studio";
+  onboardingStage: OnboardingStage;
   sidebarOpen: boolean;
   greetingIndex: number;
 
   hardware: HardwareProfile | null;
-  isScanningHardware: boolean;
-  hardwareError: string | null;
   selectedQuant: QuantProfileId;
-  ggufDir: string;
-  isInitializingModel: boolean;
-  setupProgress: SetupProgress | null;
+  selectedModelId: string;
+  modelStatus: ModelStatusReport | null;
+  isCheckingModelUpdate: boolean;
+  activeProgress: ProgressEvent | null;
   setupError: string | null;
+  appUpdate: AppUpdateStatus;
 
   targetModel: TargetModelName;
   stack: TechStackId;
@@ -105,9 +161,8 @@ interface FrameState {
   toggleTheme: () => void;
   setView: (view: "onboarding" | "studio") => void;
   toggleSidebar: () => void;
-  rotateGreeting: () => void;
   setSelectedQuant: (quant: QuantProfileId) => void;
-  setGgufDir: (dir: string) => void;
+  setSelectedModelId: (id: string) => void;
   setTargetModel: (model: TargetModelName) => void;
   setStack: (stack: TechStackId) => void;
   setDeepBlueprint: (enabled: boolean) => void;
@@ -116,12 +171,16 @@ interface FrameState {
   toggleCommandPalette: () => void;
 
   createProject: (name: string, description?: string) => void;
+  renameProject: (projectId: string, name: string) => void;
   selectProject: (projectId: string | null) => void;
   deleteProject: (projectId: string) => void;
 
-  scanHardware: () => Promise<void>;
-  initializeModel: () => Promise<void>;
-  openOllamaInstaller: () => Promise<void>;
+  bootstrapApp: () => Promise<void>;
+  checkModelUpdates: () => Promise<ModelStatusReport | null>;
+  checkAppUpdates: () => Promise<void>;
+  installAppUpdate: () => Promise<void>;
+  installSelectedModel: (modelId?: string, quant?: QuantProfileId) => Promise<void>;
+
   sendPrompt: (content: string) => Promise<void>;
   stopGeneration: () => void;
   newSession: (projectId?: string | null) => void;
@@ -130,7 +189,86 @@ interface FrameState {
   deleteSession: (id: string) => void;
 }
 
-const DEFAULT_GGUF_DIR = "D:\\Projects\\Frame\\artifacts_v2\\gguf\\frame-1-preview-4b";
+const HF_MANIFEST_URL =
+  "https://huggingface.co/natekk/frame-models/resolve/main/manifest.json";
+
+export function isTauriRuntime(): boolean {
+  return typeof window !== "undefined" && "__TAURI_INTERNALS__" in window;
+}
+
+function parseSemverKey(v: string): [number, number, number, number, number] {
+  const trimmed = v.trim().replace(/^v/i, "");
+  const [core, pre] = trimmed.split("-", 2);
+  const nums = (core || "0.0.0").split(".").map((n) => parseInt(n, 10) || 0);
+  const major = nums[0] ?? 0;
+  const minor = nums[1] ?? 0;
+  const patch = nums[2] ?? 0;
+  if (!pre) return [major, minor, patch, 1, 0];
+  const preNum = parseInt(pre.split(".").pop() ?? "0", 10) || 0;
+  return [major, minor, patch, 0, preNum];
+}
+
+function compareSemverDesc(a: string, b: string): number {
+  const ka = parseSemverKey(a);
+  const kb = parseSemverKey(b);
+  for (let i = 0; i < 5; i++) {
+    if (kb[i] !== ka[i]) return kb[i] - ka[i];
+  }
+  return 0;
+}
+
+/**
+ * Exact Preview / Stable visibility & priority rule:
+ * - Latest is NOT preview -> ONLY latest
+ * - Latest IS preview & older stable exists -> BOTH (preview first)
+ * - Latest IS preview & no stable exists -> ONLY latest preview
+ */
+export function selectVisibleModels(models: ModelManifestEntry[]): ModelManifestEntry[] {
+  if (!models.length) return [];
+  const sorted = [...models].sort((a, b) => compareSemverDesc(a.version, b.version));
+  const latestOverall = sorted[0];
+  if (!latestOverall.isPreview) return [latestOverall];
+  const latestStable = sorted.find((m) => !m.isPreview);
+  return latestStable ? [latestOverall, latestStable] : [latestOverall];
+}
+
+const FALLBACK_MODEL: ModelManifestEntry = {
+  id: "frame-1-preview",
+  displayName: "Frame 1 Preview",
+  version: "1.0.0-preview.1",
+  isPreview: true,
+  ollamaTag: "frame-1-preview-4b",
+  releaseNotes: "Frame 1 Preview 4B GGUF weights.",
+  quants: {
+    Q4_K_M: {
+      quant: "Q4_K_M",
+      numCtx: 3072,
+      sizeBytes: 2815884288,
+      ggufFilename: "Qwen3.5-4B.Q4_K_M.gguf",
+      modelfileFilename: "Modelfile.q4_k_m",
+      ggufUrl: "https://huggingface.co/natekk/frame-models/resolve/main/frame-1-preview/Qwen3.5-4B.Q4_K_M.gguf",
+      modelfileUrl: "https://huggingface.co/natekk/frame-models/resolve/main/frame-1-preview/Modelfile.q4_k_m",
+    },
+    Q5_K_M: {
+      quant: "Q5_K_M",
+      numCtx: 4096,
+      sizeBytes: 3178134528,
+      ggufFilename: "Qwen3.5-4B.Q5_K_M.gguf",
+      modelfileFilename: "Modelfile.q5_k_m",
+      ggufUrl: "https://huggingface.co/natekk/frame-models/resolve/main/frame-1-preview/Qwen3.5-4B.Q5_K_M.gguf",
+      modelfileUrl: "https://huggingface.co/natekk/frame-models/resolve/main/frame-1-preview/Modelfile.q5_k_m",
+    },
+    Q8_0: {
+      quant: "Q8_0",
+      numCtx: 6144,
+      sizeBytes: 4610577408,
+      ggufFilename: "Qwen3.5-4B.Q8_0.gguf",
+      modelfileFilename: "Modelfile.q8_0",
+      ggufUrl: "https://huggingface.co/natekk/frame-models/resolve/main/frame-1-preview/Qwen3.5-4B.Q8_0.gguf",
+      modelfileUrl: "https://huggingface.co/natekk/frame-models/resolve/main/frame-1-preview/Modelfile.q8_0",
+    },
+  },
+};
 
 function createEmptySession(
   targetModel: TargetModelName = "Claude Sonnet 5.5",
@@ -148,10 +286,6 @@ function createEmptySession(
   };
 }
 
-function isTauriRuntime(): boolean {
-  return typeof window !== "undefined" && "__TAURI_INTERNALS__" in window;
-}
-
 async function checkOllamaHttpFallback(): Promise<{
   running: boolean;
   modelInstalled: boolean;
@@ -159,7 +293,7 @@ async function checkOllamaHttpFallback(): Promise<{
 }> {
   try {
     const controller = new AbortController();
-    const timer = window.setTimeout(() => controller.abort(), 2000);
+    const timer = window.setTimeout(() => controller.abort(), 1800);
     const resp = await fetch("http://127.0.0.1:11434/api/tags", {
       signal: controller.signal,
     });
@@ -167,36 +301,74 @@ async function checkOllamaHttpFallback(): Promise<{
     if (!resp.ok) return { running: false, modelInstalled: false, models: [] };
     const data = (await resp.json()) as { models?: Array<{ name: string }> };
     const models = (data.models ?? []).map((m) => m.name);
-    const modelInstalled = models.some((m) => m.startsWith("frame-1-preview-4b"));
+    const modelInstalled = models.some((m) => m.startsWith("frame-"));
     return { running: true, modelInstalled, models };
   } catch {
     return { running: false, modelInstalled: false, models: [] };
   }
 }
 
-const defaultProject: StudioProject = {
-  id: "proj-core",
-  name: "Core Product",
-  description: "Design system, primary workspace flows, and desktop surfaces",
-  createdAt: Date.now(),
-};
+async function fetchManifestHttpFallback(installedTags: string[]): Promise<ModelStatusReport> {
+  let models = [FALLBACK_MODEL];
+  try {
+    const resp = await fetch(HF_MANIFEST_URL);
+    if (resp.ok) {
+      const json = (await resp.json()) as { models?: ModelManifestEntry[] };
+      if (json.models?.length) models = json.models;
+    }
+  } catch {
+    // Use fallback manifest
+  }
 
-const initialSession = createEmptySession("Claude Sonnet 5.5", "react-ts-tailwind", null);
+  const visibleModels = selectVisibleModels(models);
+  const latest = visibleModels[0] ?? null;
+  const hasLatestTag = latest
+    ? installedTags.some((t) => t.startsWith(latest.ollamaTag))
+    : false;
+
+  return {
+    visibleModels,
+    activeModel: latest,
+    installed:
+      hasLatestTag && latest
+        ? {
+            modelId: latest.id,
+            displayName: latest.displayName,
+            version: latest.version,
+            quant: "Q5_K_M",
+            ollamaTag: latest.ollamaTag,
+          }
+        : null,
+    installedOllamaTags: installedTags,
+    updateAvailable: Boolean(latest && !hasLatestTag),
+    latestVersion: latest?.version ?? null,
+  };
+}
+
+const initialSession = createEmptySession();
 
 export const useFrameStore = create<FrameState>((set, get) => ({
   theme: "light",
   view: "onboarding",
+  onboardingStage: "checking",
   sidebarOpen: true,
   greetingIndex: pickRandomGreetingIndex(),
 
   hardware: null,
-  isScanningHardware: false,
-  hardwareError: null,
   selectedQuant: "Q5_K_M",
-  ggufDir: DEFAULT_GGUF_DIR,
-  isInitializingModel: false,
-  setupProgress: null,
+  selectedModelId: "frame-1-preview",
+  modelStatus: null,
+  isCheckingModelUpdate: false,
+  activeProgress: null,
   setupError: null,
+  appUpdate: {
+    checking: false,
+    available: false,
+    version: null,
+    installing: false,
+    progress: 0,
+    error: null,
+  },
 
   targetModel: "Claude Sonnet 5.5",
   stack: "react-ts-tailwind",
@@ -204,7 +376,8 @@ export const useFrameStore = create<FrameState>((set, get) => ({
   critiqueMode: false,
   commandPaletteOpen: false,
 
-  projects: [defaultProject],
+  // ZERO sample projects on first launch
+  projects: [],
   activeProjectId: null,
   sessions: [initialSession],
   activeSessionId: initialSession.id,
@@ -217,10 +390,9 @@ export const useFrameStore = create<FrameState>((set, get) => ({
   toggleTheme: () => set((s) => ({ theme: s.theme === "light" ? "dark" : "light" })),
   setView: (view) => set({ view }),
   toggleSidebar: () => set((s) => ({ sidebarOpen: !s.sidebarOpen })),
-  rotateGreeting: () =>
-    set((s) => ({ greetingIndex: pickRandomGreetingIndex(s.greetingIndex) })),
   setSelectedQuant: (selectedQuant) => set({ selectedQuant }),
-  setGgufDir: (ggufDir) => set({ ggufDir }),
+  setSelectedModelId: (selectedModelId) => set({ selectedModelId }),
+
   setTargetModel: (targetModel) =>
     set((s) => ({
       targetModel,
@@ -228,6 +400,7 @@ export const useFrameStore = create<FrameState>((set, get) => ({
         sess.id === s.activeSessionId ? { ...sess, targetModel } : sess
       ),
     })),
+
   setStack: (stack) =>
     set((s) => ({
       stack,
@@ -235,6 +408,7 @@ export const useFrameStore = create<FrameState>((set, get) => ({
         sess.id === s.activeSessionId ? { ...sess, stack } : sess
       ),
     })),
+
   setDeepBlueprint: (deepBlueprint) => set({ deepBlueprint }),
   setCritiqueMode: (critiqueMode) => set({ critiqueMode }),
   setCommandPaletteOpen: (commandPaletteOpen) => set({ commandPaletteOpen }),
@@ -258,6 +432,16 @@ export const useFrameStore = create<FrameState>((set, get) => ({
       sessions: [fresh, ...s.sessions],
       activeSessionId: fresh.id,
       greetingIndex: pickRandomGreetingIndex(greetingIndex),
+    }));
+  },
+
+  renameProject: (projectId: string, name: string) => {
+    const clean = name.trim();
+    if (!clean) return;
+    set((s) => ({
+      projects: s.projects.map((p) =>
+        p.id === projectId ? { ...p, name: clean } : p
+      ),
     }));
   },
 
@@ -296,19 +480,177 @@ export const useFrameStore = create<FrameState>((set, get) => ({
     }));
   },
 
-  scanHardware: async () => {
-    set({ isScanningHardware: true, hardwareError: null });
+  checkModelUpdates: async () => {
+    set({ isCheckingModelUpdate: true });
+    try {
+      let report: ModelStatusReport;
+      if (isTauriRuntime()) {
+        const { invoke } = await import("@tauri-apps/api/core");
+        report = await invoke<ModelStatusReport>("fetch_model_manifest");
+      } else {
+        const fallback = await checkOllamaHttpFallback();
+        report = await fetchManifestHttpFallback(fallback.models);
+      }
+      const defaultId =
+        report.activeModel?.id ?? report.visibleModels[0]?.id ?? "frame-1-preview";
+      set((s) => ({
+        modelStatus: report,
+        selectedModelId: s.selectedModelId || defaultId,
+        isCheckingModelUpdate: false,
+      }));
+      return report;
+    } catch {
+      set({ isCheckingModelUpdate: false });
+      return null;
+    }
+  },
+
+  checkAppUpdates: async () => {
+    if (!isTauriRuntime()) return;
+    set((s) => ({ appUpdate: { ...s.appUpdate, checking: true, error: null } }));
+    try {
+      const { check } = await import("@tauri-apps/plugin-updater");
+      const update = await check();
+      if (update) {
+        set({
+          appUpdate: {
+            checking: false,
+            available: true,
+            version: update.version,
+            installing: false,
+            progress: 0,
+            error: null,
+          },
+        });
+      } else {
+        set((s) => ({
+          appUpdate: { ...s.appUpdate, checking: false, available: false },
+        }));
+      }
+    } catch {
+      set((s) => ({
+        appUpdate: { ...s.appUpdate, checking: false },
+      }));
+    }
+  },
+
+  installAppUpdate: async () => {
+    if (!isTauriRuntime()) return;
+    set((s) => ({
+      appUpdate: { ...s.appUpdate, installing: true, progress: 5, error: null },
+    }));
+    try {
+      const { check } = await import("@tauri-apps/plugin-updater");
+      const { relaunch } = await import("@tauri-apps/plugin-process");
+      const update = await check();
+      if (!update) {
+        set((s) => ({
+          appUpdate: { ...s.appUpdate, installing: false, available: false },
+        }));
+        return;
+      }
+
+      let downloaded = 0;
+      let total = 0;
+      await update.downloadAndInstall((event) => {
+        if (event.event === "Started") {
+          total = event.data.contentLength ?? 0;
+        } else if (event.event === "Progress") {
+          downloaded += event.data.chunkLength;
+          const pct =
+            total > 0 ? Math.min(98, Math.round((downloaded / total) * 100)) : 50;
+          set((s) => ({ appUpdate: { ...s.appUpdate, progress: pct } }));
+        } else if (event.event === "Finished") {
+          set((s) => ({ appUpdate: { ...s.appUpdate, progress: 100 } }));
+        }
+      });
+
+      await relaunch();
+    } catch (err) {
+      set((s) => ({
+        appUpdate: {
+          ...s.appUpdate,
+          installing: false,
+          error: err instanceof Error ? err.message : String(err),
+        },
+      }));
+    }
+  },
+
+  bootstrapApp: async () => {
+    set({ onboardingStage: "checking", setupError: null });
+
+    // Start silent App Update check on every launch
+    void get().checkAppUpdates();
+
     try {
       if (isTauriRuntime()) {
         const { invoke } = await import("@tauri-apps/api/core");
-        const profile = await invoke<HardwareProfile>("scan_hardware");
+        const { listen } = await import("@tauri-apps/api/event");
+
+        const hw = await invoke<HardwareProfile>("scan_hardware");
         set({
-          hardware: profile,
-          selectedQuant: profile.recommended.quant,
-          isScanningHardware: false,
+          hardware: hw,
+          selectedQuant: hw.recommended.quant,
+        });
+
+        const manifest = await get().checkModelUpdates();
+
+        // Already installed? Skip straight into Studio on subsequent launches!
+        if (hw.ollamaInstalled && hw.ollamaRunning && hw.modelInstalled) {
+          set({
+            view: "studio",
+            selectedQuant:
+              (manifest?.installed?.quant as QuantProfileId) || hw.recommended.quant,
+            selectedModelId:
+              manifest?.installed?.modelId ||
+              manifest?.activeModel?.id ||
+              "frame-1-preview",
+          });
+          return;
+        }
+
+        // Ollama missing -> automatic silent background install with clean progress bar!
+        if (!hw.ollamaInstalled) {
+          set({
+            view: "onboarding",
+            onboardingStage: "installing_ollama",
+            activeProgress: {
+              stage: "downloading",
+              message: "Preparing local runtime…",
+              progress: 4,
+            },
+          });
+
+          const unlisten = await listen<ProgressEvent>(
+            "ollama-install-progress",
+            (event) => set({ activeProgress: event.payload })
+          );
+
+          try {
+            await invoke("install_ollama_silent");
+          } finally {
+            unlisten();
+          }
+
+          const refreshedHw = await invoke<HardwareProfile>("scan_hardware");
+          set({
+            hardware: refreshedHw,
+            selectedQuant: refreshedHw.recommended.quant,
+            activeProgress: null,
+          });
+        }
+
+        // Now ask user which precision variant to install (showing PC recommendation)
+        set({
+          view: "onboarding",
+          onboardingStage: "choose_model",
+          activeProgress: null,
         });
       } else {
+        // Pure browser preview mode
         const fallback = await checkOllamaHttpFallback();
+        const report = await fetchManifestHttpFallback(fallback.models);
         set({
           hardware: {
             cpuName: "Browser Preview",
@@ -331,44 +673,48 @@ export const useFrameStore = create<FrameState>((set, get) => ({
               reason: "6–10 GB VRAM tier",
             },
           },
+          modelStatus: report,
+          selectedModelId: report.activeModel?.id ?? "frame-1-preview",
           selectedQuant: "Q5_K_M",
-          isScanningHardware: false,
+          onboardingStage: "choose_model",
         });
       }
     } catch (err) {
       set({
-        isScanningHardware: false,
-        hardwareError: err instanceof Error ? err.message : String(err),
+        onboardingStage: "error",
+        setupError: err instanceof Error ? err.message : String(err),
       });
     }
   },
 
-  initializeModel: async () => {
-    const { selectedQuant, ggufDir } = get();
+  installSelectedModel: async (overrideModelId, overrideQuant) => {
+    const modelId = overrideModelId ?? get().selectedModelId;
+    const quant = overrideQuant ?? get().selectedQuant;
+
     set({
-      isInitializingModel: true,
+      selectedModelId: modelId,
+      selectedQuant: quant,
+      onboardingStage: "installing_model",
       setupError: null,
-      setupProgress: {
-        stage: "starting",
-        message: "Preparing Frame 1 Preview 4B…",
-        progress: 8,
+      activeProgress: {
+        stage: "manifest",
+        message: "Connecting to Hugging Face…",
+        progress: 4,
       },
     });
 
     if (!isTauriRuntime()) {
+      // Browser preview fallback: enter Studio cleanly if Ollama already has the model
       const check = await checkOllamaHttpFallback();
       if (check.running && check.modelInstalled) {
-        set({
-          isInitializingModel: false,
-          setupProgress: { stage: "ready", message: "Connected to Ollama.", progress: 100 },
-          view: "studio",
-        });
+        set({ view: "studio", activeProgress: null });
         return;
       }
       set({
-        isInitializingModel: false,
+        onboardingStage: "error",
+        activeProgress: null,
         setupError:
-          "Run Frame Desktop natively (`npm run tauri dev`) to download from GitHub Releases or register local GGUF weights.",
+          "Run Frame Desktop natively to download weights automatically from Hugging Face (natekk/frame-models).",
       });
       return;
     }
@@ -378,36 +724,28 @@ export const useFrameStore = create<FrameState>((set, get) => ({
       const { invoke } = await import("@tauri-apps/api/core");
       const { listen } = await import("@tauri-apps/api/event");
 
-      unlisten = await listen<SetupProgress>("ollama-setup-progress", (event) => {
-        set({ setupProgress: event.payload });
+      unlisten = await listen<ProgressEvent>("model-install-progress", (event) => {
+        set({ activeProgress: event.payload });
       });
 
-      await invoke("setup_ollama_model", {
-        quant: selectedQuant,
-        ggufDir,
-      });
+      await invoke("install_frame_model", { modelId, quant });
 
-      await get().scanHardware();
+      const refreshedHw = await invoke<HardwareProfile>("scan_hardware");
+      await get().checkModelUpdates();
+
       set({
-        isInitializingModel: false,
+        hardware: refreshedHw,
+        activeProgress: null,
         view: "studio",
       });
     } catch (err) {
       set({
-        isInitializingModel: false,
+        onboardingStage: "error",
+        activeProgress: null,
         setupError: err instanceof Error ? err.message : String(err),
       });
     } finally {
       if (unlisten) unlisten();
-    }
-  },
-
-  openOllamaInstaller: async () => {
-    if (isTauriRuntime()) {
-      const { invoke } = await import("@tauri-apps/api/core");
-      await invoke("open_ollama_installer");
-    } else {
-      window.open("https://ollama.com/download", "_blank", "noopener,noreferrer");
     }
   },
 
@@ -429,6 +767,11 @@ export const useFrameStore = create<FrameState>((set, get) => ({
     const activeProject = activeSession.projectId
       ? state.projects.find((p) => p.id === activeSession.projectId)
       : undefined;
+
+    const activeManifestModel =
+      state.modelStatus?.visibleModels.find((m) => m.id === state.selectedModelId) ??
+      state.modelStatus?.activeModel;
+    const ollamaTag = activeManifestModel?.ollamaTag ?? "frame-1-preview-4b";
 
     const userMsg: StudioMessage = {
       id: crypto.randomUUID(),
@@ -492,6 +835,7 @@ export const useFrameStore = create<FrameState>((set, get) => ({
       let thinkEndTime: number | null = null;
 
       const finalRaw = await streamOllamaChat({
+        modelTag: ollamaTag,
         messages: history,
         scaffold,
         quant: state.selectedQuant,
@@ -538,6 +882,7 @@ export const useFrameStore = create<FrameState>((set, get) => ({
         );
 
         const repaired = await selfRepairHandoff({
+          modelTag: ollamaTag,
           originalCompletion: finalRaw,
           scaffold,
           quant: state.selectedQuant,
@@ -587,7 +932,7 @@ export const useFrameStore = create<FrameState>((set, get) => ({
                   ? undefined
                   : err instanceof Error
                     ? err.message
-                    : "Unable to connect to Ollama at http://127.0.0.1:11434",
+                    : "Unable to reach local Frame runtime.",
               }
             : m
         )

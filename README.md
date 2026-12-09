@@ -1,31 +1,30 @@
-# Frame — Principal Product & UI/UX Architect (`Qwen 3.5-4B`)
+# Frame Desktop
 
-**Frame** is a specialized AI Product Architect, Design Systems Lead, and UI/UX Engineer trained on `Qwen/Qwen3.5-4B` with native hybrid `<think>...</think>` reasoning, designed to run locally in the browser via WebGPU (`ONNX q4f16`).
+**Local UI/UX Architecture Studio & Blueprint Compiler** powered by `Frame 1 Preview` running locally through Ollama.
 
-## Repository Structure
+## Highlights
 
-- `database/` — 277 cleaned UI/UX, OKLCH, WCAG 2.2/APCA, typography, grid, form, and motion specification documents + `INDEX.md`.
-- `system/` — Stage 4 architecture: `system_prompt.md`, `system_prompt_runtime.md`, `schemas.md`, `anti_patterns.md` (65 patterns), `target_adapters.md` & `adapters.json` (11 target models: Claude 5, Gemini, OpenAI).
-- `training/` — Stage 5A pipeline:
-  - `dedup_and_index.py` — Deduplicates `database/` into `training/output/knowledge_index.jsonl` (4,049 chunks).
-  - `generate_dataset.py` — Synthesizes & validates 3,200 multi-turn SFT (ChatML) + 900 DPO pairs (`training/output/sft_train.jsonl`, `dpo_train.jsonl`).
-  - `run_training_tui.py` — QLoRA 4-bit NF4 SFT + DPO trainer with Rich live TUI, `[S]` auto-shutdown toggle, and `--resume` support.
-  - `run_extended_eval.py` — 8-case end-to-end evaluation suite generating `artifacts_qwen35/eval_report.md`.
-- `app/` — Web application workspace.
+- **Apple Liquid Glass × Claude Minimalism** — Light-first Sunset Drift studio palette with Dark Mode toggle, Sentient + Geist typography, and tactile spring motion (`0 ms` instant `⌘K` Command Palette).
+- **Zero-Config Local Runtime** — Automatically installs the local Ollama runtime silently in the background on Windows, recommends the optimal model precision (`Q4_K_M`, `Q5_K_M`, `Q8_0`) for your GPU/RAM, and downloads weights directly from [Hugging Face (`natekk/frame-models`)](https://huggingface.co/natekk/frame-models).
+- **Target-Calibrated Compiler** — Brand-tabbed model picker for **Claude** (`Fable`, `Opus`, `Sonnet`, `Haiku`), **Gemini** (`Carbon`, `Neon`, `Hydrogen`), and **OpenAI** (`Astra`, `Sol`, `Terra`, `Luna`), paired with `React`, `Next.js`, or `HTML` stack contracts and `Full Spec A–Z` depth.
+- **Deterministic Contract Verification & Silent Self-Repair** — Built-in `rewardEngine.ts` validates `<discovery_cards>` and `<handoff_prompt>` specs, extracts live `OKLCH` / `#HEX` color palettes, and silently refines missing rules before rendering.
+- **Automatic Updates** — Checks for both desktop app updates (signed Tauri v2 Updater via GitHub Releases) and newer model releases (via Hugging Face `manifest.json`) on every launch.
 
-## Quickstart (Local PC or Antigravity Remote)
+## Download
 
-```bash
-pip install -r requirements.txt
+Download the latest Windows installer from **[GitHub Releases](https://github.com/natekk8/frameai/releases/latest)**.
 
-# 1. (Optional) Re-run deduplication & dataset synthesis
-python training/dedup_and_index.py
-python training/generate_dataset.py --sft-count 3200 --dpo-count 900
+## Local Development
 
-# 2. Verify 4-bit NF4 QLoRA training (--dry-run) or run full training
-python training/run_training_tui.py --dry-run
-python training/run_training_tui.py
+```powershell
+cd app
+npm install
+npm run tauri dev
+```
 
-# 3. Run extended evaluation suite
-python training/run_extended_eval.py
+Build the signed Windows installer:
+
+```powershell
+cd app
+npm run tauri build
 ```
