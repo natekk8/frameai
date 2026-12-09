@@ -169,6 +169,7 @@ interface FrameState {
   setTheme: (theme: ThemeMode) => void;
   toggleTheme: () => void;
   setView: (view: "onboarding" | "studio") => void;
+  openVariantPicker: () => void;
   toggleSidebar: () => void;
   setSelectedQuant: (quant: QuantProfileId) => void;
   setSelectedModelId: (id: string) => void;
@@ -415,7 +416,29 @@ export const useFrameStore = create<FrameState>()(
 
       setTheme: (theme) => set({ theme }),
       toggleTheme: () => set((s) => ({ theme: s.theme === "light" ? "dark" : "light" })),
-      setView: (view) => set({ view }),
+      setView: (view) =>
+        set((s) => ({
+          view,
+          onboardingStage:
+            view === "onboarding" &&
+            (s.onboardingStage === "checking" || s.onboardingStage === "error") &&
+            s.hardware !== null
+              ? "choose_model"
+              : s.onboardingStage,
+        })),
+      openVariantPicker: () => {
+        const hasHardware = get().hardware !== null;
+        set({
+          view: "onboarding",
+          onboardingStage: hasHardware ? "choose_model" : "checking",
+          setupError: null,
+          activeProgress: null,
+        });
+        void get().checkModelUpdates();
+        if (!hasHardware) {
+          void get().bootstrapApp();
+        }
+      },
       toggleSidebar: () => set((s) => ({ sidebarOpen: !s.sidebarOpen })),
       setSelectedQuant: (selectedQuant) => set({ selectedQuant }),
       setSelectedModelId: (selectedModelId) => set({ selectedModelId }),
@@ -673,7 +696,7 @@ export const useFrameStore = create<FrameState>()(
 
             // Immediately enter Studio if runtime + model are ready; refresh manifest in background so startup NEVER blocks!
             if (hw.ollamaInstalled && hw.ollamaRunning && hw.modelInstalled) {
-              set({ view: "studio" });
+              set({ view: "studio", onboardingStage: "choose_model", activeProgress: null });
               void get().checkModelUpdates().then((manifest) => {
                 if (!manifest) return;
                 set((s) => ({
@@ -839,6 +862,7 @@ export const useFrameStore = create<FrameState>()(
 
           set({
             hardware: refreshedHw,
+            onboardingStage: "choose_model",
             activeProgress: null,
             view: "studio",
           });

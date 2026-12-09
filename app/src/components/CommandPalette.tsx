@@ -42,6 +42,7 @@ export function CommandPalette() {
     setTargetModel,
     setStack,
     setView,
+    openVariantPicker,
     newSession,
   } = useFrameStore();
 
@@ -99,7 +100,7 @@ export function CommandPalette() {
         label: "Runtime & Hardware",
         group: "Engine",
         icon: <Cpu className="size-4 text-[var(--text-secondary)]" />,
-        run: () => setView("onboarding"),
+        run: () => openVariantPicker(),
       },
     ];
 
@@ -133,6 +134,7 @@ export function CommandPalette() {
     setStack,
     setTargetModel,
     setView,
+    openVariantPicker,
   ]);
 
   const filtered = useMemo(() => {

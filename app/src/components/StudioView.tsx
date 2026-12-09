@@ -312,6 +312,7 @@ export function StudioView() {
     setDeepBlueprint,
     setCritiqueMode,
     setView,
+    openVariantPicker,
     toggleCommandPalette,
     openArtifact,
     closeArtifact,
@@ -1038,7 +1039,7 @@ export function StudioView() {
                             type="button"
                             onClick={() => {
                               setModelPopoverOpen(false);
-                              setView("onboarding");
+                              openVariantPicker();
                             }}
                             className="text-[var(--text-muted)] hover:text-[var(--text-primary)]"
                           >

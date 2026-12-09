@@ -322,23 +322,27 @@ export function OnboardingView() {
                 </div>
               </div>
 
-              {/* Primary Install CTA */}
+              {/* Primary Install / Apply CTA */}
               <div className="flex flex-col items-center gap-2.5 pt-1">
                 <Button
                   onClick={() => void installSelectedModel(activeEntry.id, selectedQuant)}
                   className="h-11 w-full gap-2 rounded-xl bg-[var(--accent-primary)] font-medium text-[var(--primary-foreground)] hover:bg-[var(--accent-primary-hover)]"
                 >
-                  <span>Install {activeEntry.displayName}</span>
+                  <span>
+                    {hardware?.modelInstalled
+                      ? `Apply ${selectedQuant} · ${activeEntry.displayName}`
+                      : `Install ${activeEntry.displayName}`}
+                  </span>
                   <ArrowRight data-icon="inline-end" />
                 </Button>
 
-                {!isTauriRuntime() ? (
+                {hardware?.modelInstalled || !isTauriRuntime() ? (
                   <button
                     type="button"
                     onClick={() => setView("studio")}
                     className="rounded-md px-2 py-1 text-xs text-[var(--text-secondary)] transition-colors duration-150 hover:text-[var(--text-primary)]"
                   >
-                    Continue to Studio
+                    Back to Studio
                   </button>
                 ) : null}
               </div>
