@@ -7,6 +7,7 @@ import { cn } from "@/lib/utils";
 interface MarkdownRendererProps {
   content: string;
   className?: string;
+  tone?: "default" | "primary";
 }
 
 function CodeBlock({
@@ -26,14 +27,14 @@ function CodeBlock({
 
   return (
     <div className="my-3 overflow-hidden rounded-xl border border-[var(--border-subtle)] bg-[var(--bg-canvas)]/90">
-      <div className="flex items-center justify-between border-b border-[var(--border-subtle)] bg-white/[0.02] px-3 py-1.5">
+      <div className="flex items-center justify-between border-b border-[var(--border-subtle)] bg-[var(--bg-well)] px-3 py-1.5">
         <span className="font-mono text-[11px] text-[var(--text-muted)]">
           {language || "spec"}
         </span>
         <button
           type="button"
           onClick={() => void handleCopy()}
-          className="inline-flex items-center gap-1 rounded-md px-2 py-0.5 font-mono text-[11px] text-[var(--text-muted)] transition-colors duration-150 hover:bg-white/[0.06] hover:text-[var(--text-primary)]"
+          className="inline-flex items-center gap-1 rounded-md px-2 py-0.5 font-mono text-[11px] text-[var(--text-muted)] transition-colors duration-150 hover:bg-[var(--bg-well-hover)] hover:text-[var(--text-primary)]"
         >
           {copied ? <Check className="size-3 text-[var(--accent-emerald)]" /> : <Copy className="size-3" />}
           <span>{copied ? "Copied" : "Copy"}</span>
@@ -46,11 +47,19 @@ function CodeBlock({
   );
 }
 
-export function MarkdownRenderer({ content, className }: MarkdownRendererProps) {
+export function MarkdownRenderer({
+  content,
+  className,
+  tone = "default",
+}: MarkdownRendererProps) {
+  const bodyTone =
+    tone === "primary" ? "text-[var(--text-primary)]" : "text-[var(--text-secondary)]";
+
   return (
     <div
       className={cn(
-        "min-w-0 break-words text-sm leading-[1.65] text-[var(--text-secondary)]",
+        "min-w-0 break-words text-sm leading-[1.65]",
+        bodyTone,
         className
       )}
     >
@@ -73,7 +82,7 @@ export function MarkdownRenderer({ content, className }: MarkdownRendererProps) 
             </h3>
           ),
           p: ({ children }) => (
-            <p className="my-2 text-pretty leading-[1.65] text-[var(--text-secondary)] first:mt-0 last:mb-0">
+            <p className={cn("my-2 text-pretty leading-[1.65] first:mt-0 last:mb-0", bodyTone)}>
               {children}
             </p>
           ),
@@ -88,7 +97,7 @@ export function MarkdownRenderer({ content, className }: MarkdownRendererProps) 
             </ol>
           ),
           li: ({ children }) => (
-            <li className="text-pretty leading-[1.6] text-[var(--text-secondary)]">
+            <li className={cn("text-pretty leading-[1.6]", bodyTone)}>
               {children}
             </li>
           ),
@@ -111,7 +120,7 @@ export function MarkdownRenderer({ content, className }: MarkdownRendererProps) 
             </div>
           ),
           thead: ({ children }) => (
-            <thead className="border-b border-[var(--border-subtle)] bg-white/[0.03] text-[11px] uppercase tracking-[0.04em] text-[var(--text-muted)]">
+            <thead className="border-b border-[var(--border-subtle)] bg-[var(--bg-well)] text-[11px] uppercase tracking-[0.04em] text-[var(--text-muted)]">
               {children}
             </thead>
           ),
@@ -131,7 +140,7 @@ export function MarkdownRenderer({ content, className }: MarkdownRendererProps) 
               return <CodeBlock language={match?.[1]} code={raw} />;
             }
             return (
-              <code className="rounded-md border border-[var(--border-subtle)] bg-white/[0.05] px-1.5 py-0.5 font-mono text-[12px] text-[var(--text-primary)]">
+              <code className="rounded-md border border-[var(--border-subtle)] bg-[var(--bg-well)] px-1.5 py-0.5 font-mono text-[12px] text-[var(--text-primary)]">
                 {children}
               </code>
             );

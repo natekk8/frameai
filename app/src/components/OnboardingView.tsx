@@ -2,12 +2,11 @@ import { AnimatePresence, motion, useReducedMotion } from "motion/react";
 import {
   ArrowRight,
   Cpu,
-  Moon,
   RefreshCw,
-  Sun,
 } from "lucide-react";
 import { BrandIcon } from "@/components/BrandIcon";
 import { FrameMark } from "@/components/FrameMark";
+import { ThemeToggleButton } from "@/components/ThemeToggleButton";
 import { Button } from "@/components/ui/button";
 import { QUANT_PROFILES, type QuantProfileId } from "@/lib/models";
 import { cn } from "@/lib/utils";
@@ -63,17 +62,13 @@ export function OnboardingView() {
 
   return (
     <main className="studio-ambient-canvas relative flex h-screen w-full items-center justify-center overflow-y-auto px-6 py-10">
-      {/* Theme Toggle */}
+      {/* Animated Theme Toggle */}
       <div className="absolute right-5 top-5">
-        <Button
-          variant="ghost"
-          size="icon-sm"
-          onClick={toggleTheme}
-          aria-label={theme === "light" ? "Switch to dark mode" : "Switch to light mode"}
-          className="liquid-glass-pill size-10 rounded-full text-[var(--text-secondary)] hover:text-[var(--text-primary)]"
-        >
-          {theme === "light" ? <Moon className="size-4" /> : <Sun className="size-4" />}
-        </Button>
+        <ThemeToggleButton
+          theme={theme}
+          onToggle={toggleTheme}
+          className="liquid-glass-pill size-10 rounded-full"
+        />
       </div>
 
       <div className="flex w-full max-w-[500px] flex-col items-center gap-7">

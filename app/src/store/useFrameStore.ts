@@ -1,7 +1,14 @@
 import { create } from "zustand";
+import { persist } from "zustand/middleware";
 import { pickRandomGreetingIndex } from "@/lib/greetings";
 import type { QuantProfileId, TargetModelName, TechStackId } from "@/lib/models";
-import { selfRepairHandoff, streamOllamaChat, type OllamaMessage } from "@/lib/ollamaClient";
+import {
+  deriveQuickTitle,
+  generateSmartTitle,
+  selfRepairHandoff,
+  streamOllamaChat,
+  type OllamaMessage,
+} from "@/lib/ollamaClient";
 import {
   evaluateCompletion,
   parseFrameResponse,
@@ -152,6 +159,7 @@ interface FrameState {
   activeProjectId: string | null;
   sessions: StudioSession[];
   activeSessionId: string;
+  activeArtifactMessageId: string | null;
 
   isGenerating: boolean;
   isRefining: boolean;
@@ -170,10 +178,14 @@ interface FrameState {
   setCommandPaletteOpen: (open: boolean) => void;
   toggleCommandPalette: () => void;
 
+  openArtifact: (messageId: string) => void;
+  closeArtifact: () => void;
+
   createProject: (name: string, description?: string) => void;
   renameProject: (projectId: string, name: string) => void;
   selectProject: (projectId: string | null) => void;
   deleteProject: (projectId: string) => void;
+  assignSessionToProject: (sessionId: string, projectId: string | null) => void;
 
   bootstrapApp: () => Promise<void>;
   checkModelUpdates: () => Promise<ModelStatusReport | null>;
@@ -217,12 +229,6 @@ function compareSemverDesc(a: string, b: string): number {
   return 0;
 }
 
-/**
- * Exact Preview / Stable visibility & priority rule:
- * - Latest is NOT preview -> ONLY latest
- * - Latest IS preview & older stable exists -> BOTH (preview first)
- * - Latest IS preview & no stable exists -> ONLY latest preview
- */
 export function selectVisibleModels(models: ModelManifestEntry[]): ModelManifestEntry[] {
   if (!models.length) return [];
   const sorted = [...models].sort((a, b) => compareSemverDesc(a.version, b.version));
@@ -291,21 +297,22 @@ async function checkOllamaHttpFallback(): Promise<{
   modelInstalled: boolean;
   models: string[];
 }> {
-  try {
-    const controller = new AbortController();
-    const timer = window.setTimeout(() => controller.abort(), 1800);
-    const resp = await fetch("http://127.0.0.1:11434/api/tags", {
-      signal: controller.signal,
-    });
-    window.clearTimeout(timer);
-    if (!resp.ok) return { running: false, modelInstalled: false, models: [] };
-    const data = (await resp.json()) as { models?: Array<{ name: string }> };
-    const models = (data.models ?? []).map((m) => m.name);
-    const modelInstalled = models.some((m) => m.startsWith("frame-"));
-    return { running: true, modelInstalled, models };
-  } catch {
-    return { running: false, modelInstalled: false, models: [] };
+  for (const url of ["/ollama/api/tags", "http://127.0.0.1:11434/api/tags"]) {
+    try {
+      const controller = new AbortController();
+      const timer = window.setTimeout(() => controller.abort(), 1800);
+      const resp = await fetch(url, { signal: controller.signal });
+      window.clearTimeout(timer);
+      if (!resp.ok) continue;
+      const data = (await resp.json()) as { models?: Array<{ name: string }> };
+      const models = (data.models ?? []).map((m) => m.name);
+      const modelInstalled = models.some((m) => m.startsWith("frame-"));
+      return { running: true, modelInstalled, models };
+    } catch {
+      // Try next endpoint
+    }
   }
+  return { running: false, modelInstalled: false, models: [] };
 }
 
 async function fetchManifestHttpFallback(installedTags: string[]): Promise<ModelStatusReport> {
@@ -347,662 +354,745 @@ async function fetchManifestHttpFallback(installedTags: string[]): Promise<Model
 
 const initialSession = createEmptySession();
 
-export const useFrameStore = create<FrameState>((set, get) => ({
-  theme: "light",
-  view: "onboarding",
-  onboardingStage: "checking",
-  sidebarOpen: true,
-  greetingIndex: pickRandomGreetingIndex(),
+export const useFrameStore = create<FrameState>()(
+  persist(
+    (set, get) => ({
+      theme: "light",
+      view: "onboarding",
+      onboardingStage: "checking",
+      sidebarOpen: true,
+      greetingIndex: pickRandomGreetingIndex(),
 
-  hardware: null,
-  selectedQuant: "Q5_K_M",
-  selectedModelId: "frame-1-preview",
-  modelStatus: null,
-  isCheckingModelUpdate: false,
-  activeProgress: null,
-  setupError: null,
-  appUpdate: {
-    checking: false,
-    available: false,
-    version: null,
-    installing: false,
-    progress: 0,
-    error: null,
-  },
+      hardware: null,
+      selectedQuant: "Q5_K_M",
+      selectedModelId: "frame-1-preview",
+      modelStatus: null,
+      isCheckingModelUpdate: false,
+      activeProgress: null,
+      setupError: null,
+      appUpdate: {
+        checking: false,
+        available: false,
+        version: null,
+        installing: false,
+        progress: 0,
+        error: null,
+      },
 
-  targetModel: "Claude Sonnet 5.5",
-  stack: "react-ts-tailwind",
-  deepBlueprint: false,
-  critiqueMode: false,
-  commandPaletteOpen: false,
+      targetModel: "Claude Sonnet 5.5",
+      stack: "react-ts-tailwind",
+      deepBlueprint: false,
+      critiqueMode: false,
+      commandPaletteOpen: false,
 
-  // ZERO sample projects on first launch
-  projects: [],
-  activeProjectId: null,
-  sessions: [initialSession],
-  activeSessionId: initialSession.id,
+      projects: [],
+      activeProjectId: null,
+      sessions: [initialSession],
+      activeSessionId: initialSession.id,
+      activeArtifactMessageId: null,
 
-  isGenerating: false,
-  isRefining: false,
-  abortController: null,
+      isGenerating: false,
+      isRefining: false,
+      abortController: null,
 
-  setTheme: (theme) => set({ theme }),
-  toggleTheme: () => set((s) => ({ theme: s.theme === "light" ? "dark" : "light" })),
-  setView: (view) => set({ view }),
-  toggleSidebar: () => set((s) => ({ sidebarOpen: !s.sidebarOpen })),
-  setSelectedQuant: (selectedQuant) => set({ selectedQuant }),
-  setSelectedModelId: (selectedModelId) => set({ selectedModelId }),
+      setTheme: (theme) => set({ theme }),
+      toggleTheme: () => set((s) => ({ theme: s.theme === "light" ? "dark" : "light" })),
+      setView: (view) => set({ view }),
+      toggleSidebar: () => set((s) => ({ sidebarOpen: !s.sidebarOpen })),
+      setSelectedQuant: (selectedQuant) => set({ selectedQuant }),
+      setSelectedModelId: (selectedModelId) => set({ selectedModelId }),
 
-  setTargetModel: (targetModel) =>
-    set((s) => ({
-      targetModel,
-      sessions: s.sessions.map((sess) =>
-        sess.id === s.activeSessionId ? { ...sess, targetModel } : sess
-      ),
-    })),
+      setTargetModel: (targetModel) =>
+        set((s) => ({
+          targetModel,
+          sessions: s.sessions.map((sess) =>
+            sess.id === s.activeSessionId ? { ...sess, targetModel } : sess
+          ),
+        })),
 
-  setStack: (stack) =>
-    set((s) => ({
-      stack,
-      sessions: s.sessions.map((sess) =>
-        sess.id === s.activeSessionId ? { ...sess, stack } : sess
-      ),
-    })),
+      setStack: (stack) =>
+        set((s) => ({
+          stack,
+          sessions: s.sessions.map((sess) =>
+            sess.id === s.activeSessionId ? { ...sess, stack } : sess
+          ),
+        })),
 
-  setDeepBlueprint: (deepBlueprint) => set({ deepBlueprint }),
-  setCritiqueMode: (critiqueMode) => set({ critiqueMode }),
-  setCommandPaletteOpen: (commandPaletteOpen) => set({ commandPaletteOpen }),
-  toggleCommandPalette: () =>
-    set((s) => ({ commandPaletteOpen: !s.commandPaletteOpen })),
+      setDeepBlueprint: (deepBlueprint) => set({ deepBlueprint }),
+      setCritiqueMode: (critiqueMode) => set({ critiqueMode }),
+      setCommandPaletteOpen: (commandPaletteOpen) => set({ commandPaletteOpen }),
+      toggleCommandPalette: () =>
+        set((s) => ({ commandPaletteOpen: !s.commandPaletteOpen })),
 
-  createProject: (name: string, description = "") => {
-    const clean = name.trim();
-    if (!clean) return;
-    const project: StudioProject = {
-      id: crypto.randomUUID(),
-      name: clean,
-      description: description.trim(),
-      createdAt: Date.now(),
-    };
-    const { targetModel, stack, greetingIndex } = get();
-    const fresh = createEmptySession(targetModel, stack, project.id);
-    set((s) => ({
-      projects: [project, ...s.projects],
-      activeProjectId: project.id,
-      sessions: [fresh, ...s.sessions],
-      activeSessionId: fresh.id,
-      greetingIndex: pickRandomGreetingIndex(greetingIndex),
-    }));
-  },
+      openArtifact: (messageId) => set({ activeArtifactMessageId: messageId }),
+      closeArtifact: () => set({ activeArtifactMessageId: null }),
 
-  renameProject: (projectId: string, name: string) => {
-    const clean = name.trim();
-    if (!clean) return;
-    set((s) => ({
-      projects: s.projects.map((p) =>
-        p.id === projectId ? { ...p, name: clean } : p
-      ),
-    }));
-  },
+      createProject: (name: string, description = "") => {
+        const clean = name.trim();
+        if (!clean) return;
+        const project: StudioProject = {
+          id: crypto.randomUUID(),
+          name: clean,
+          description: description.trim(),
+          createdAt: Date.now(),
+        };
+        const { targetModel, stack, greetingIndex } = get();
+        const fresh = createEmptySession(targetModel, stack, project.id);
+        set((s) => ({
+          projects: [project, ...s.projects],
+          activeProjectId: project.id,
+          sessions: [fresh, ...s.sessions],
+          activeSessionId: fresh.id,
+          activeArtifactMessageId: null,
+          greetingIndex: pickRandomGreetingIndex(greetingIndex),
+        }));
+      },
 
-  selectProject: (projectId: string | null) => {
-    const { sessions, targetModel, stack, greetingIndex } = get();
-    if (projectId === null) {
-      set({ activeProjectId: null });
-      return;
-    }
-    const matching = sessions.find((s) => s.projectId === projectId);
-    if (matching) {
-      set({
-        activeProjectId: projectId,
-        activeSessionId: matching.id,
-        targetModel: matching.targetModel,
-        stack: matching.stack,
-      });
-    } else {
-      const fresh = createEmptySession(targetModel, stack, projectId);
-      set((s) => ({
-        activeProjectId: projectId,
-        sessions: [fresh, ...s.sessions],
-        activeSessionId: fresh.id,
-        greetingIndex: pickRandomGreetingIndex(greetingIndex),
-      }));
-    }
-  },
+      renameProject: (projectId: string, name: string) => {
+        const clean = name.trim();
+        if (!clean) return;
+        set((s) => ({
+          projects: s.projects.map((p) =>
+            p.id === projectId ? { ...p, name: clean } : p
+          ),
+        }));
+      },
 
-  deleteProject: (projectId: string) => {
-    set((s) => ({
-      projects: s.projects.filter((p) => p.id !== projectId),
-      activeProjectId: s.activeProjectId === projectId ? null : s.activeProjectId,
-      sessions: s.sessions.map((sess) =>
-        sess.projectId === projectId ? { ...sess, projectId: null } : sess
-      ),
-    }));
-  },
+      selectProject: (projectId: string | null) => {
+        const { sessions, targetModel, stack, greetingIndex } = get();
+        if (projectId === null) {
+          set({ activeProjectId: null });
+          return;
+        }
+        const matching = sessions.find((s) => s.projectId === projectId);
+        if (matching) {
+          set({
+            activeProjectId: projectId,
+            activeSessionId: matching.id,
+            activeArtifactMessageId: null,
+            targetModel: matching.targetModel,
+            stack: matching.stack,
+          });
+        } else {
+          const fresh = createEmptySession(targetModel, stack, projectId);
+          set((s) => ({
+            activeProjectId: projectId,
+            sessions: [fresh, ...s.sessions],
+            activeSessionId: fresh.id,
+            activeArtifactMessageId: null,
+            greetingIndex: pickRandomGreetingIndex(greetingIndex),
+          }));
+        }
+      },
 
-  checkModelUpdates: async () => {
-    set({ isCheckingModelUpdate: true });
-    try {
-      let report: ModelStatusReport;
-      if (isTauriRuntime()) {
-        const { invoke } = await import("@tauri-apps/api/core");
-        report = await invoke<ModelStatusReport>("fetch_model_manifest");
-      } else {
-        const fallback = await checkOllamaHttpFallback();
-        report = await fetchManifestHttpFallback(fallback.models);
-      }
-      const defaultId =
-        report.activeModel?.id ?? report.visibleModels[0]?.id ?? "frame-1-preview";
-      set((s) => ({
-        modelStatus: report,
-        selectedModelId: s.selectedModelId || defaultId,
-        isCheckingModelUpdate: false,
-      }));
-      return report;
-    } catch {
-      set({ isCheckingModelUpdate: false });
-      return null;
-    }
-  },
+      deleteProject: (projectId: string) => {
+        set((s) => ({
+          projects: s.projects.filter((p) => p.id !== projectId),
+          activeProjectId: s.activeProjectId === projectId ? null : s.activeProjectId,
+          sessions: s.sessions.map((sess) =>
+            sess.projectId === projectId ? { ...sess, projectId: null } : sess
+          ),
+        }));
+      },
 
-  checkAppUpdates: async () => {
-    if (!isTauriRuntime()) return;
-    set((s) => ({ appUpdate: { ...s.appUpdate, checking: true, error: null } }));
-    try {
-      const { check } = await import("@tauri-apps/plugin-updater");
-      const update = await check();
-      if (update) {
+      assignSessionToProject: (sessionId: string, projectId: string | null) => {
+        set((s) => ({
+          sessions: s.sessions.map((sess) =>
+            sess.id === sessionId
+              ? { ...sess, projectId, updatedAt: Date.now() }
+              : sess
+          ),
+        }));
+      },
+
+      checkModelUpdates: async () => {
+        set({ isCheckingModelUpdate: true });
+        try {
+          let report: ModelStatusReport;
+          if (isTauriRuntime()) {
+            const { invoke } = await import("@tauri-apps/api/core");
+            report = await invoke<ModelStatusReport>("fetch_model_manifest");
+          } else {
+            const fallback = await checkOllamaHttpFallback();
+            report = await fetchManifestHttpFallback(fallback.models);
+          }
+          const defaultId =
+            report.activeModel?.id ?? report.visibleModels[0]?.id ?? "frame-1-preview";
+          set((s) => ({
+            modelStatus: report,
+            selectedModelId: s.selectedModelId || defaultId,
+            isCheckingModelUpdate: false,
+          }));
+          return report;
+        } catch {
+          set({ isCheckingModelUpdate: false });
+          return null;
+        }
+      },
+
+      checkAppUpdates: async () => {
+        if (!isTauriRuntime()) return;
+        set((s) => ({ appUpdate: { ...s.appUpdate, checking: true, error: null } }));
+        try {
+          const { check } = await import("@tauri-apps/plugin-updater");
+          const update = await check();
+          if (update) {
+            set({
+              appUpdate: {
+                checking: false,
+                available: true,
+                version: update.version,
+                installing: false,
+                progress: 0,
+                error: null,
+              },
+            });
+          } else {
+            set((s) => ({
+              appUpdate: { ...s.appUpdate, checking: false, available: false },
+            }));
+          }
+        } catch {
+          set((s) => ({
+            appUpdate: { ...s.appUpdate, checking: false },
+          }));
+        }
+      },
+
+      installAppUpdate: async () => {
+        if (!isTauriRuntime()) return;
+        set((s) => ({
+          appUpdate: { ...s.appUpdate, installing: true, progress: 5, error: null },
+        }));
+        try {
+          const { check } = await import("@tauri-apps/plugin-updater");
+          const { relaunch } = await import("@tauri-apps/plugin-process");
+          const update = await check();
+          if (!update) {
+            set((s) => ({
+              appUpdate: { ...s.appUpdate, installing: false, available: false },
+            }));
+            return;
+          }
+
+          let downloaded = 0;
+          let total = 0;
+          await update.downloadAndInstall((event) => {
+            if (event.event === "Started") {
+              total = event.data.contentLength ?? 0;
+            } else if (event.event === "Progress") {
+              downloaded += event.data.chunkLength;
+              const pct =
+                total > 0 ? Math.min(98, Math.round((downloaded / total) * 100)) : 50;
+              set((s) => ({ appUpdate: { ...s.appUpdate, progress: pct } }));
+            } else if (event.event === "Finished") {
+              set((s) => ({ appUpdate: { ...s.appUpdate, progress: 100 } }));
+            }
+          });
+
+          await relaunch();
+        } catch (err) {
+          set((s) => ({
+            appUpdate: {
+              ...s.appUpdate,
+              installing: false,
+              error: err instanceof Error ? err.message : String(err),
+            },
+          }));
+        }
+      },
+
+      bootstrapApp: async () => {
         set({
-          appUpdate: {
-            checking: false,
-            available: true,
-            version: update.version,
-            installing: false,
-            progress: 0,
-            error: null,
+          onboardingStage: "checking",
+          setupError: null,
+          greetingIndex: pickRandomGreetingIndex(),
+        });
+
+        void get().checkAppUpdates();
+
+        try {
+          if (isTauriRuntime()) {
+            const { invoke } = await import("@tauri-apps/api/core");
+            const { listen } = await import("@tauri-apps/api/event");
+
+            const hw = await invoke<HardwareProfile>("scan_hardware");
+            set({
+              hardware: hw,
+              selectedQuant: hw.recommended.quant,
+            });
+
+            const manifest = await get().checkModelUpdates();
+
+            if (hw.ollamaInstalled && hw.ollamaRunning && hw.modelInstalled) {
+              set({
+                view: "studio",
+                selectedQuant:
+                  (manifest?.installed?.quant as QuantProfileId) || hw.recommended.quant,
+                selectedModelId:
+                  manifest?.installed?.modelId ||
+                  manifest?.activeModel?.id ||
+                  "frame-1-preview",
+              });
+              return;
+            }
+
+            if (!hw.ollamaInstalled) {
+              set({
+                view: "onboarding",
+                onboardingStage: "installing_ollama",
+                activeProgress: {
+                  stage: "downloading",
+                  message: "Preparing local runtime…",
+                  progress: 4,
+                },
+              });
+
+              const unlisten = await listen<ProgressEvent>(
+                "ollama-install-progress",
+                (event) => set({ activeProgress: event.payload })
+              );
+
+              try {
+                await invoke("install_ollama_silent");
+              } finally {
+                unlisten();
+              }
+
+              const refreshedHw = await invoke<HardwareProfile>("scan_hardware");
+              set({
+                hardware: refreshedHw,
+                selectedQuant: refreshedHw.recommended.quant,
+                activeProgress: null,
+              });
+            }
+
+            set({
+              view: "onboarding",
+              onboardingStage: "choose_model",
+              activeProgress: null,
+            });
+          } else {
+            const fallback = await checkOllamaHttpFallback();
+            const report = await fetchManifestHttpFallback(fallback.models);
+            set({
+              hardware: {
+                cpuName: "Browser Preview",
+                cpuCores: navigator.hardwareConcurrency || 8,
+                totalRamGb: 16,
+                availableRamGb: 8,
+                gpuName: "WebView Renderer",
+                gpuVendor: "Unknown",
+                vramTotalGb: 8,
+                vramFreeGb: 6,
+                isAppleSilicon: false,
+                ollamaInstalled: fallback.running,
+                ollamaPath: null,
+                ollamaRunning: fallback.running,
+                modelInstalled: fallback.modelInstalled,
+                installedModels: fallback.models,
+                recommended: {
+                  quant: "Q5_K_M",
+                  numCtx: 4096,
+                  reason: "6–10 GB VRAM tier",
+                },
+              },
+              modelStatus: report,
+              selectedModelId: report.activeModel?.id ?? "frame-1-preview",
+              selectedQuant: "Q5_K_M",
+              onboardingStage: "choose_model",
+              // If user already has chats saved or Ollama+model ready, open straight into Studio
+              view: fallback.running && fallback.modelInstalled ? "studio" : "onboarding",
+            });
+          }
+        } catch (err) {
+          set({
+            onboardingStage: "error",
+            setupError: err instanceof Error ? err.message : String(err),
+          });
+        }
+      },
+
+      installSelectedModel: async (overrideModelId, overrideQuant) => {
+        const modelId = overrideModelId ?? get().selectedModelId;
+        const quant = overrideQuant ?? get().selectedQuant;
+
+        set({
+          selectedModelId: modelId,
+          selectedQuant: quant,
+          onboardingStage: "installing_model",
+          setupError: null,
+          activeProgress: {
+            stage: "manifest",
+            message: "Connecting to Hugging Face…",
+            progress: 4,
           },
         });
-      } else {
-        set((s) => ({
-          appUpdate: { ...s.appUpdate, checking: false, available: false },
-        }));
-      }
-    } catch {
-      set((s) => ({
-        appUpdate: { ...s.appUpdate, checking: false },
-      }));
-    }
-  },
 
-  installAppUpdate: async () => {
-    if (!isTauriRuntime()) return;
-    set((s) => ({
-      appUpdate: { ...s.appUpdate, installing: true, progress: 5, error: null },
-    }));
-    try {
-      const { check } = await import("@tauri-apps/plugin-updater");
-      const { relaunch } = await import("@tauri-apps/plugin-process");
-      const update = await check();
-      if (!update) {
-        set((s) => ({
-          appUpdate: { ...s.appUpdate, installing: false, available: false },
-        }));
-        return;
-      }
-
-      let downloaded = 0;
-      let total = 0;
-      await update.downloadAndInstall((event) => {
-        if (event.event === "Started") {
-          total = event.data.contentLength ?? 0;
-        } else if (event.event === "Progress") {
-          downloaded += event.data.chunkLength;
-          const pct =
-            total > 0 ? Math.min(98, Math.round((downloaded / total) * 100)) : 50;
-          set((s) => ({ appUpdate: { ...s.appUpdate, progress: pct } }));
-        } else if (event.event === "Finished") {
-          set((s) => ({ appUpdate: { ...s.appUpdate, progress: 100 } }));
-        }
-      });
-
-      await relaunch();
-    } catch (err) {
-      set((s) => ({
-        appUpdate: {
-          ...s.appUpdate,
-          installing: false,
-          error: err instanceof Error ? err.message : String(err),
-        },
-      }));
-    }
-  },
-
-  bootstrapApp: async () => {
-    set({ onboardingStage: "checking", setupError: null });
-
-    // Start silent App Update check on every launch
-    void get().checkAppUpdates();
-
-    try {
-      if (isTauriRuntime()) {
-        const { invoke } = await import("@tauri-apps/api/core");
-        const { listen } = await import("@tauri-apps/api/event");
-
-        const hw = await invoke<HardwareProfile>("scan_hardware");
-        set({
-          hardware: hw,
-          selectedQuant: hw.recommended.quant,
-        });
-
-        const manifest = await get().checkModelUpdates();
-
-        // Already installed? Skip straight into Studio on subsequent launches!
-        if (hw.ollamaInstalled && hw.ollamaRunning && hw.modelInstalled) {
+        if (!isTauriRuntime()) {
+          const check = await checkOllamaHttpFallback();
+          if (check.running && check.modelInstalled) {
+            set({ view: "studio", activeProgress: null });
+            return;
+          }
           set({
-            view: "studio",
-            selectedQuant:
-              (manifest?.installed?.quant as QuantProfileId) || hw.recommended.quant,
-            selectedModelId:
-              manifest?.installed?.modelId ||
-              manifest?.activeModel?.id ||
-              "frame-1-preview",
+            onboardingStage: "error",
+            activeProgress: null,
+            setupError:
+              "Run Frame Desktop natively to download weights automatically from Hugging Face (natekk/frame-models).",
           });
           return;
         }
 
-        // Ollama missing -> automatic silent background install with clean progress bar!
-        if (!hw.ollamaInstalled) {
-          set({
-            view: "onboarding",
-            onboardingStage: "installing_ollama",
-            activeProgress: {
-              stage: "downloading",
-              message: "Preparing local runtime…",
-              progress: 4,
-            },
+        let unlisten: (() => void) | undefined;
+        try {
+          const { invoke } = await import("@tauri-apps/api/core");
+          const { listen } = await import("@tauri-apps/api/event");
+
+          unlisten = await listen<ProgressEvent>("model-install-progress", (event) => {
+            set({ activeProgress: event.payload });
           });
 
-          const unlisten = await listen<ProgressEvent>(
-            "ollama-install-progress",
-            (event) => set({ activeProgress: event.payload })
-          );
-
-          try {
-            await invoke("install_ollama_silent");
-          } finally {
-            unlisten();
-          }
+          await invoke("install_frame_model", { modelId, quant });
 
           const refreshedHw = await invoke<HardwareProfile>("scan_hardware");
+          await get().checkModelUpdates();
+
           set({
             hardware: refreshedHw,
-            selectedQuant: refreshedHw.recommended.quant,
             activeProgress: null,
+            view: "studio",
           });
+        } catch (err) {
+          set({
+            onboardingStage: "error",
+            activeProgress: null,
+            setupError: err instanceof Error ? err.message : String(err),
+          });
+        } finally {
+          if (unlisten) unlisten();
         }
-
-        // Now ask user which precision variant to install (showing PC recommendation)
-        set({
-          view: "onboarding",
-          onboardingStage: "choose_model",
-          activeProgress: null,
-        });
-      } else {
-        // Pure browser preview mode
-        const fallback = await checkOllamaHttpFallback();
-        const report = await fetchManifestHttpFallback(fallback.models);
-        set({
-          hardware: {
-            cpuName: "Browser Preview",
-            cpuCores: navigator.hardwareConcurrency || 8,
-            totalRamGb: 16,
-            availableRamGb: 8,
-            gpuName: "WebView Renderer",
-            gpuVendor: "Unknown",
-            vramTotalGb: 8,
-            vramFreeGb: 6,
-            isAppleSilicon: false,
-            ollamaInstalled: fallback.running,
-            ollamaPath: null,
-            ollamaRunning: fallback.running,
-            modelInstalled: fallback.modelInstalled,
-            installedModels: fallback.models,
-            recommended: {
-              quant: "Q5_K_M",
-              numCtx: 4096,
-              reason: "6–10 GB VRAM tier",
-            },
-          },
-          modelStatus: report,
-          selectedModelId: report.activeModel?.id ?? "frame-1-preview",
-          selectedQuant: "Q5_K_M",
-          onboardingStage: "choose_model",
-        });
-      }
-    } catch (err) {
-      set({
-        onboardingStage: "error",
-        setupError: err instanceof Error ? err.message : String(err),
-      });
-    }
-  },
-
-  installSelectedModel: async (overrideModelId, overrideQuant) => {
-    const modelId = overrideModelId ?? get().selectedModelId;
-    const quant = overrideQuant ?? get().selectedQuant;
-
-    set({
-      selectedModelId: modelId,
-      selectedQuant: quant,
-      onboardingStage: "installing_model",
-      setupError: null,
-      activeProgress: {
-        stage: "manifest",
-        message: "Connecting to Hugging Face…",
-        progress: 4,
       },
-    });
 
-    if (!isTauriRuntime()) {
-      // Browser preview fallback: enter Studio cleanly if Ollama already has the model
-      const check = await checkOllamaHttpFallback();
-      if (check.running && check.modelInstalled) {
-        set({ view: "studio", activeProgress: null });
-        return;
-      }
-      set({
-        onboardingStage: "error",
-        activeProgress: null,
-        setupError:
-          "Run Frame Desktop natively to download weights automatically from Hugging Face (natekk/frame-models).",
-      });
-      return;
-    }
+      sendPrompt: async (content: string) => {
+        const trimmed = content.trim();
+        if (!trimmed || get().isGenerating) return;
 
-    let unlisten: (() => void) | undefined;
-    try {
-      const { invoke } = await import("@tauri-apps/api/core");
-      const { listen } = await import("@tauri-apps/api/event");
+        const state = get();
+        const activeSession =
+          state.sessions.find((s) => s.id === state.activeSessionId) ?? state.sessions[0];
+        if (!activeSession) return;
 
-      unlisten = await listen<ProgressEvent>("model-install-progress", (event) => {
-        set({ activeProgress: event.payload });
-      });
+        const sessionId = activeSession.id;
+        const isFirstMessage = activeSession.messages.length === 0;
+        const quickTitle = isFirstMessage
+          ? deriveQuickTitle(trimmed)
+          : activeSession.title;
 
-      await invoke("install_frame_model", { modelId, quant });
+        const activeProject = activeSession.projectId
+          ? state.projects.find((p) => p.id === activeSession.projectId)
+          : undefined;
 
-      const refreshedHw = await invoke<HardwareProfile>("scan_hardware");
-      await get().checkModelUpdates();
+        const activeManifestModel =
+          state.modelStatus?.visibleModels.find((m) => m.id === state.selectedModelId) ??
+          state.modelStatus?.activeModel;
+        const ollamaTag = activeManifestModel?.ollamaTag ?? "frame-1-preview-4b";
 
-      set({
-        hardware: refreshedHw,
-        activeProgress: null,
-        view: "studio",
-      });
-    } catch (err) {
-      set({
-        onboardingStage: "error",
-        activeProgress: null,
-        setupError: err instanceof Error ? err.message : String(err),
-      });
-    } finally {
-      if (unlisten) unlisten();
-    }
-  },
+        const userMsg: StudioMessage = {
+          id: crypto.randomUUID(),
+          role: "user",
+          rawContent: trimmed,
+          createdAt: Date.now(),
+        };
 
-  sendPrompt: async (content: string) => {
-    const trimmed = content.trim();
-    if (!trimmed || get().isGenerating) return;
+        const assistantId = crypto.randomUUID();
+        const assistantMsg: StudioMessage = {
+          id: assistantId,
+          role: "assistant",
+          rawContent: "",
+          createdAt: Date.now(),
+          isStreaming: true,
+        };
 
-    const state = get();
-    const activeSession =
-      state.sessions.find((s) => s.id === state.activeSessionId) ?? state.sessions[0];
-    if (!activeSession) return;
+        const controller = new AbortController();
+        const startTime = performance.now();
 
-    const sessionId = activeSession.id;
-    const isFirstMessage = activeSession.messages.length === 0;
-    const derivedTitle = isFirstMessage
-      ? trimmed.slice(0, 40) + (trimmed.length > 40 ? "…" : "")
-      : activeSession.title;
+        const history: OllamaMessage[] = [...activeSession.messages, userMsg].map((m) => ({
+          role: m.role,
+          content: m.rawContent,
+        }));
 
-    const activeProject = activeSession.projectId
-      ? state.projects.find((p) => p.id === activeSession.projectId)
-      : undefined;
+        const scaffold = {
+          targetModel: state.targetModel,
+          stack: state.stack,
+          deepBlueprint: state.deepBlueprint,
+          critiqueMode: state.critiqueMode,
+          projectName: activeProject?.name,
+          projectContext: activeProject?.description,
+        };
 
-    const activeManifestModel =
-      state.modelStatus?.visibleModels.find((m) => m.id === state.selectedModelId) ??
-      state.modelStatus?.activeModel;
-    const ollamaTag = activeManifestModel?.ollamaTag ?? "frame-1-preview-4b";
+        const updateSessionMessages = (
+          updater: (msgs: StudioMessage[]) => StudioMessage[],
+          newTitle?: string
+        ) => {
+          set((s) => ({
+            sessions: s.sessions.map((sess) =>
+              sess.id === sessionId
+                ? {
+                    ...sess,
+                    title: newTitle ?? sess.title,
+                    updatedAt: Date.now(),
+                    messages: updater(sess.messages),
+                  }
+                : sess
+            ),
+          }));
+        };
 
-    const userMsg: StudioMessage = {
-      id: crypto.randomUUID(),
-      role: "user",
-      rawContent: trimmed,
-      createdAt: Date.now(),
-    };
+        updateSessionMessages((msgs) => [...msgs, userMsg, assistantMsg], quickTitle);
+        set({
+          isGenerating: true,
+          isRefining: false,
+          abortController: controller,
+        });
 
-    const assistantId = crypto.randomUUID();
-    const assistantMsg: StudioMessage = {
-      id: assistantId,
-      role: "assistant",
-      rawContent: "",
-      createdAt: Date.now(),
-      isStreaming: true,
-    };
+        try {
+          let thinkEndTime: number | null = null;
+          let openedArtifact = false;
 
-    const controller = new AbortController();
-    const startTime = performance.now();
-
-    const history: OllamaMessage[] = [...activeSession.messages, userMsg].map((m) => ({
-      role: m.role,
-      content: m.rawContent,
-    }));
-
-    const scaffold = {
-      targetModel: state.targetModel,
-      stack: state.stack,
-      deepBlueprint: state.deepBlueprint,
-      critiqueMode: state.critiqueMode,
-      projectName: activeProject?.name,
-      projectContext: activeProject?.description,
-    };
-
-    const updateSessionMessages = (
-      updater: (msgs: StudioMessage[]) => StudioMessage[],
-      newTitle?: string
-    ) => {
-      set((s) => ({
-        sessions: s.sessions.map((sess) =>
-          sess.id === sessionId
-            ? {
-                ...sess,
-                title: newTitle ?? sess.title,
-                updatedAt: Date.now(),
-                messages: updater(sess.messages),
+          const finalRaw = await streamOllamaChat({
+            modelTag: ollamaTag,
+            messages: history,
+            scaffold,
+            quant: state.selectedQuant,
+            signal: controller.signal,
+            onToken: (accumulated) => {
+              if (thinkEndTime === null && accumulated.includes("</think>")) {
+                thinkEndTime = performance.now();
               }
-            : sess
-        ),
-      }));
-    };
+              const parsed = parseFrameResponse(accumulated, scaffold.critiqueMode);
+              // Automatically open Right Artifact Document Pane as soon as <handoff_prompt> streams!
+              if (!openedArtifact && parsed.handoffPrompt !== null) {
+                openedArtifact = true;
+                set({ activeArtifactMessageId: assistantId });
+              }
+              updateSessionMessages((msgs) =>
+                msgs.map((m) =>
+                  m.id === assistantId
+                    ? {
+                        ...m,
+                        rawContent: accumulated,
+                        parsed,
+                        thinkDurationMs:
+                          thinkEndTime !== null ? Math.round(thinkEndTime - startTime) : undefined,
+                      }
+                    : m
+                )
+              );
+            },
+          });
 
-    updateSessionMessages((msgs) => [...msgs, userMsg, assistantMsg], derivedTitle);
-    set({
-      isGenerating: true,
-      isRefining: false,
-      abortController: controller,
-    });
+          let parsed = parseFrameResponse(finalRaw, scaffold.critiqueMode);
+          let breakdown = evaluateCompletion(
+            {
+              mode: parsed.mode,
+              targetModel: scaffold.targetModel,
+              stack: scaffold.stack,
+              deepBlueprint: scaffold.deepBlueprint,
+            },
+            finalRaw
+          );
+          let effectiveRaw = finalRaw;
 
-    try {
-      let thinkEndTime: number | null = null;
+          if (parsed.mode === "BLUEPRINT_HANDOFF" && breakdown.repairDirectives.length > 0) {
+            set({ isRefining: true });
+            updateSessionMessages((msgs) =>
+              msgs.map((m) =>
+                m.id === assistantId ? { ...m, isStreaming: false, isRefining: true } : m
+              )
+            );
 
-      const finalRaw = await streamOllamaChat({
-        modelTag: ollamaTag,
-        messages: history,
-        scaffold,
-        quant: state.selectedQuant,
-        signal: controller.signal,
-        onToken: (accumulated) => {
-          if (thinkEndTime === null && accumulated.includes("</think>")) {
-            thinkEndTime = performance.now();
+            const repaired = await selfRepairHandoff({
+              modelTag: ollamaTag,
+              originalCompletion: finalRaw,
+              scaffold,
+              quant: state.selectedQuant,
+              signal: controller.signal,
+            });
+
+            effectiveRaw = repaired.repairedCompletion;
+            parsed = parseFrameResponse(effectiveRaw, scaffold.critiqueMode);
+            breakdown = repaired.breakdown;
           }
-          const parsed = parseFrameResponse(accumulated, scaffold.critiqueMode);
+
+          if (parsed.handoffPrompt !== null) {
+            set({ activeArtifactMessageId: assistantId });
+          }
+
+          const finalDuration =
+            thinkEndTime !== null
+              ? Math.round(thinkEndTime - startTime)
+              : Math.round(performance.now() - startTime);
+
           updateSessionMessages((msgs) =>
             msgs.map((m) =>
               m.id === assistantId
                 ? {
                     ...m,
-                    rawContent: accumulated,
+                    rawContent: effectiveRaw,
                     parsed,
-                    thinkDurationMs:
-                      thinkEndTime !== null ? Math.round(thinkEndTime - startTime) : undefined,
+                    breakdown,
+                    thinkDurationMs: m.thinkDurationMs ?? finalDuration,
+                    isStreaming: false,
+                    isRefining: false,
                   }
                 : m
             )
           );
-        },
-      });
+          set({
+            isGenerating: false,
+            isRefining: false,
+            abortController: null,
+          });
 
-      let parsed = parseFrameResponse(finalRaw, scaffold.critiqueMode);
-      let breakdown = evaluateCompletion(
-        {
-          mode: parsed.mode,
-          targetModel: scaffold.targetModel,
-          stack: scaffold.stack,
-          deepBlueprint: scaffold.deepBlueprint,
-        },
-        finalRaw
-      );
-      let effectiveRaw = finalRaw;
+          // Refine concise 2-4 word chat title asynchronously via Frame after first turn
+          if (isFirstMessage) {
+            void generateSmartTitle({ prompt: trimmed, modelTag: ollamaTag }).then(
+              (smartTitle) => {
+                if (!smartTitle) return;
+                set((s) => ({
+                  sessions: s.sessions.map((sess) =>
+                    sess.id === sessionId && sess.title === quickTitle
+                      ? { ...sess, title: smartTitle }
+                      : sess
+                  ),
+                }));
+              }
+            );
+          }
+        } catch (err) {
+          const isAbort = err instanceof DOMException && err.name === "AbortError";
+          updateSessionMessages((msgs) =>
+            msgs.map((m) =>
+              m.id === assistantId
+                ? {
+                    ...m,
+                    isStreaming: false,
+                    isRefining: false,
+                    error: isAbort
+                      ? undefined
+                      : err instanceof Error
+                        ? err.message
+                        : "Unable to reach local Frame runtime.",
+                  }
+                : m
+            )
+          );
+          set({
+            isGenerating: false,
+            isRefining: false,
+            abortController: null,
+          });
+        }
+      },
 
-      if (parsed.mode === "BLUEPRINT_HANDOFF" && breakdown.repairDirectives.length > 0) {
-        set({ isRefining: true });
-        updateSessionMessages((msgs) =>
-          msgs.map((m) =>
-            m.id === assistantId ? { ...m, isStreaming: false, isRefining: true } : m
-          )
-        );
+      stopGeneration: () => {
+        const controller = get().abortController;
+        if (controller) controller.abort();
+        set({ isGenerating: false, isRefining: false, abortController: null });
+      },
 
-        const repaired = await selfRepairHandoff({
-          modelTag: ollamaTag,
-          originalCompletion: finalRaw,
-          scaffold,
-          quant: state.selectedQuant,
-          signal: controller.signal,
+      newSession: (explicitProjectId) => {
+        const { abortController, targetModel, stack, activeProjectId, greetingIndex } = get();
+        if (abortController) abortController.abort();
+        const targetProjectId =
+          explicitProjectId !== undefined ? explicitProjectId : activeProjectId;
+        const fresh = createEmptySession(targetModel, stack, targetProjectId);
+        set((s) => ({
+          sessions: [fresh, ...s.sessions],
+          activeSessionId: fresh.id,
+          activeArtifactMessageId: null,
+          greetingIndex: pickRandomGreetingIndex(greetingIndex),
+          isGenerating: false,
+          isRefining: false,
+          abortController: null,
+        }));
+      },
+
+      selectSession: (id: string) => {
+        const { abortController, sessions } = get();
+        if (abortController) abortController.abort();
+        const found = sessions.find((s) => s.id === id);
+        if (!found) return;
+        // Re-open the latest handoff artifact in that session if one exists
+        const lastHandoff = [...found.messages]
+          .reverse()
+          .find((m) => m.role === "assistant" && m.parsed?.handoffPrompt);
+        set({
+          activeSessionId: found.id,
+          activeProjectId: found.projectId,
+          activeArtifactMessageId: lastHandoff ? lastHandoff.id : null,
+          targetModel: found.targetModel,
+          stack: found.stack,
+          isGenerating: false,
+          isRefining: false,
+          abortController: null,
         });
+      },
 
-        effectiveRaw = repaired.repairedCompletion;
-        parsed = parseFrameResponse(effectiveRaw, scaffold.critiqueMode);
-        breakdown = repaired.breakdown;
-      }
+      renameSession: (id: string, title: string) => {
+        const clean = title.trim();
+        if (!clean) return;
+        set((s) => ({
+          sessions: s.sessions.map((sess) =>
+            sess.id === id ? { ...sess, title: clean, updatedAt: Date.now() } : sess
+          ),
+        }));
+      },
 
-      const finalDuration =
-        thinkEndTime !== null
-          ? Math.round(thinkEndTime - startTime)
-          : Math.round(performance.now() - startTime);
-
-      updateSessionMessages((msgs) =>
-        msgs.map((m) =>
-          m.id === assistantId
-            ? {
-                ...m,
-                rawContent: effectiveRaw,
-                parsed,
-                breakdown,
-                thinkDurationMs: m.thinkDurationMs ?? finalDuration,
-                isStreaming: false,
-                isRefining: false,
-              }
-            : m
-        )
-      );
-      set({
-        isGenerating: false,
-        isRefining: false,
-        abortController: null,
-      });
-    } catch (err) {
-      const isAbort = err instanceof DOMException && err.name === "AbortError";
-      updateSessionMessages((msgs) =>
-        msgs.map((m) =>
-          m.id === assistantId
-            ? {
-                ...m,
-                isStreaming: false,
-                isRefining: false,
-                error: isAbort
-                  ? undefined
-                  : err instanceof Error
-                    ? err.message
-                    : "Unable to reach local Frame runtime.",
-              }
-            : m
-        )
-      );
-      set({
-        isGenerating: false,
-        isRefining: false,
-        abortController: null,
-      });
+      deleteSession: (id: string) => {
+        const { sessions, activeSessionId, targetModel, stack, activeProjectId } = get();
+        const remaining = sessions.filter((s) => s.id !== id);
+        if (remaining.length === 0) {
+          const fresh = createEmptySession(targetModel, stack, activeProjectId);
+          set({
+            sessions: [fresh],
+            activeSessionId: fresh.id,
+            activeArtifactMessageId: null,
+          });
+          return;
+        }
+        const nextActive =
+          activeSessionId === id ? remaining[0].id : activeSessionId;
+        set({
+          sessions: remaining,
+          activeSessionId: nextActive,
+          activeArtifactMessageId: null,
+        });
+      },
+    }),
+    {
+      name: "frame-desktop-storage-v2",
+      partialize: (state) => ({
+        theme: state.theme,
+        sidebarOpen: state.sidebarOpen,
+        selectedQuant: state.selectedQuant,
+        selectedModelId: state.selectedModelId,
+        targetModel: state.targetModel,
+        stack: state.stack,
+        deepBlueprint: state.deepBlueprint,
+        projects: state.projects,
+        activeProjectId: state.activeProjectId,
+        sessions: state.sessions.map((sess) => ({
+          ...sess,
+          messages: sess.messages.map((m) => ({
+            ...m,
+            isStreaming: false,
+            isRefining: false,
+          })),
+        })),
+        activeSessionId: state.activeSessionId,
+      }),
     }
-  },
-
-  stopGeneration: () => {
-    const controller = get().abortController;
-    if (controller) controller.abort();
-    set({ isGenerating: false, isRefining: false, abortController: null });
-  },
-
-  newSession: (explicitProjectId) => {
-    const { abortController, targetModel, stack, activeProjectId, greetingIndex } = get();
-    if (abortController) abortController.abort();
-    const targetProjectId =
-      explicitProjectId !== undefined ? explicitProjectId : activeProjectId;
-    const fresh = createEmptySession(targetModel, stack, targetProjectId);
-    set((s) => ({
-      sessions: [fresh, ...s.sessions],
-      activeSessionId: fresh.id,
-      greetingIndex: pickRandomGreetingIndex(greetingIndex),
-      isGenerating: false,
-      isRefining: false,
-      abortController: null,
-    }));
-  },
-
-  selectSession: (id: string) => {
-    const { abortController, sessions } = get();
-    if (abortController) abortController.abort();
-    const found = sessions.find((s) => s.id === id);
-    if (!found) return;
-    set({
-      activeSessionId: found.id,
-      activeProjectId: found.projectId,
-      targetModel: found.targetModel,
-      stack: found.stack,
-      isGenerating: false,
-      isRefining: false,
-      abortController: null,
-    });
-  },
-
-  renameSession: (id: string, title: string) => {
-    const clean = title.trim();
-    if (!clean) return;
-    set((s) => ({
-      sessions: s.sessions.map((sess) =>
-        sess.id === id ? { ...sess, title: clean, updatedAt: Date.now() } : sess
-      ),
-    }));
-  },
-
-  deleteSession: (id: string) => {
-    const { sessions, activeSessionId, targetModel, stack, activeProjectId } = get();
-    const remaining = sessions.filter((s) => s.id !== id);
-    if (remaining.length === 0) {
-      const fresh = createEmptySession(targetModel, stack, activeProjectId);
-      set({ sessions: [fresh], activeSessionId: fresh.id });
-      return;
-    }
-    const nextActive =
-      activeSessionId === id ? remaining[0].id : activeSessionId;
-    set({ sessions: remaining, activeSessionId: nextActive });
-  },
-}));
+  )
+);

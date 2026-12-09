@@ -8,9 +8,9 @@ import {
   Command,
   Download,
   Folder,
+  FolderInput,
   FolderPlus,
   LoaderCircle,
-  Moon,
   PanelLeft,
   Pencil,
   Plus,
@@ -18,10 +18,10 @@ import {
   Search,
   ShieldAlert,
   Square,
-  Sun,
   Trash2,
   X,
 } from "lucide-react";
+import { ArtifactPane } from "@/components/ArtifactPane";
 import { BrandIcon } from "@/components/BrandIcon";
 import { CritiqueCard } from "@/components/CritiqueCard";
 import { DiscoveryCards } from "@/components/DiscoveryCards";
@@ -29,6 +29,7 @@ import { FrameMark } from "@/components/FrameMark";
 import { HandoffCard } from "@/components/HandoffCard";
 import { MarkdownRenderer } from "@/components/MarkdownRenderer";
 import { ModelBrandIcon, type BrandFamily } from "@/components/ModelBrandIcon";
+import { ThemeToggleButton } from "@/components/ThemeToggleButton";
 import { Button } from "@/components/ui/button";
 import {
   DropdownMenu,
@@ -156,12 +157,16 @@ function AssistantMessageBlock({
   targetBrand,
   targetModelLabel,
   sessionTitle,
+  isArtifactOpen,
+  onOpenArtifact,
   onSubmitDiscovery,
 }: {
   message: StudioMessage;
   targetBrand: BrandFamily;
   targetModelLabel: string;
   sessionTitle: string;
+  isArtifactOpen: boolean;
+  onOpenArtifact: () => void;
   onSubmitDiscovery: (summary: string) => void;
 }) {
   const parsed = message.parsed;
@@ -211,9 +216,7 @@ function AssistantMessageBlock({
           {parsed?.discoveryCards && parsed.discoveryCards.length > 0 ? (
             <div className="flex flex-col gap-3.5">
               {parsed.preamble ? (
-                <p className="text-pretty text-sm leading-[1.6] text-[var(--text-secondary)]">
-                  {parsed.preamble}
-                </p>
+                <MarkdownRenderer content={parsed.preamble} />
               ) : null}
               <DiscoveryCards
                 cards={parsed.discoveryCards}
@@ -221,14 +224,17 @@ function AssistantMessageBlock({
                 onSubmitDecisions={onSubmitDiscovery}
               />
             </div>
-          ) : parsed?.handoffPrompt ? (
+          ) : parsed && (parsed.handoffPrompt !== null || parsed.handoffStreaming) ? (
             <HandoffCard
               preamble={parsed.preamble}
-              handoffPrompt={parsed.handoffPrompt}
+              handoffPrompt={parsed.handoffPrompt ?? ""}
               breakdown={message.breakdown}
               targetBrand={targetBrand}
               targetModelLabel={targetModelLabel}
               sessionTitle={sessionTitle}
+              isStreaming={parsed.handoffStreaming}
+              isOpenInPane={isArtifactOpen}
+              onOpenArtifact={onOpenArtifact}
             />
           ) : parsed?.mode === "DESIGN_CRITIQUE" && parsed.bodyText ? (
             <CritiqueCard bodyText={parsed.bodyText} />
@@ -262,6 +268,7 @@ export function StudioView() {
     activeProjectId,
     sessions,
     activeSessionId,
+    activeArtifactMessageId,
     isGenerating,
     isRefining,
     toggleTheme,
@@ -273,10 +280,13 @@ export function StudioView() {
     setCritiqueMode,
     setView,
     toggleCommandPalette,
+    openArtifact,
+    closeArtifact,
     createProject,
     renameProject,
     selectProject,
     deleteProject,
+    assignSessionToProject,
     checkModelUpdates,
     installSelectedModel,
     installAppUpdate,
@@ -315,11 +325,20 @@ export function StudioView() {
   const [editingProjectId, setEditingProjectId] = useState<string | null>(null);
   const [projectNameDraft, setProjectNameDraft] = useState("");
   const [modelPopoverOpen, setModelPopoverOpen] = useState(false);
+  const [dragOverProjectId, setDragOverProjectId] = useState<string | "__all__" | null>(null);
 
   const scrollContainerRef = useRef<HTMLDivElement | null>(null);
   const scrollEndRef = useRef<HTMLDivElement | null>(null);
   const modelPopoverRef = useRef<HTMLDivElement | null>(null);
+  const textareaRef = useRef<HTMLTextAreaElement | null>(null);
   const reduceMotion = useReducedMotion();
+
+  useEffect(() => {
+    const el = textareaRef.current;
+    if (!el) return;
+    el.style.height = "auto";
+    el.style.height = `${Math.min(el.scrollHeight, 160)}px`;
+  }, [draft]);
 
   useEffect(() => {
     setBrandTab(currentModel.brand);
@@ -350,6 +369,25 @@ export function StudioView() {
   const activeSession =
     sessions.find((s) => s.id === activeSessionId) ?? sessions[0];
   const messages = activeSession?.messages ?? [];
+
+  const activeArtifactMessage = useMemo(() => {
+    if (!activeArtifactMessageId) return null;
+    const found = messages.find((m) => m.id === activeArtifactMessageId);
+    if (!found || found.role !== "assistant") return null;
+    if (
+      found.parsed?.handoffPrompt === null ||
+      found.parsed?.handoffPrompt === undefined
+    ) {
+      return null;
+    }
+    return found;
+  }, [activeArtifactMessageId, messages]);
+
+  const projectNameMap = useMemo(() => {
+    const map = new Map<string, string>();
+    for (const p of projects) map.set(p.id, p.name);
+    return map;
+  }, [projects]);
 
   const visibleSessions = useMemo(() => {
     const byProject = activeProjectId
@@ -548,11 +586,27 @@ export function StudioView() {
               <button
                 type="button"
                 onClick={() => selectProject(null)}
+                onDragOver={(e) => {
+                  e.preventDefault();
+                  e.dataTransfer.dropEffect = "move";
+                  setDragOverProjectId("__all__");
+                }}
+                onDragLeave={() =>
+                  setDragOverProjectId((cur) => (cur === "__all__" ? null : cur))
+                }
+                onDrop={(e) => {
+                  e.preventDefault();
+                  const sid = e.dataTransfer.getData("text/plain");
+                  if (sid) assignSessionToProject(sid, null);
+                  setDragOverProjectId(null);
+                }}
                 className={cn(
                   "flex min-h-8 items-center justify-between gap-2 rounded-xl px-2.5 py-1.5 text-left text-xs transition-colors duration-150",
-                  activeProjectId === null
-                    ? "bg-[var(--bg-well-hover)] font-medium text-[var(--text-primary)]"
-                    : "text-[var(--text-secondary)] hover:bg-[var(--bg-well)]"
+                  dragOverProjectId === "__all__"
+                    ? "bg-[var(--accent-primary-soft)] ring-1 ring-[var(--accent-primary)] text-[var(--text-primary)]"
+                    : activeProjectId === null
+                      ? "bg-[var(--bg-well-hover)] font-medium text-[var(--text-primary)]"
+                      : "text-[var(--text-secondary)] hover:bg-[var(--bg-well)]"
                 )}
               >
                 <span className="truncate">All Specifications</span>
@@ -565,6 +619,7 @@ export function StudioView() {
                 {projects.map((proj) => {
                   const isSelected = activeProjectId === proj.id;
                   const isEditing = editingProjectId === proj.id;
+                  const isDragTarget = dragOverProjectId === proj.id;
                   const count = sessions.filter((s) => s.projectId === proj.id).length;
 
                   return (
@@ -575,11 +630,27 @@ export function StudioView() {
                       animate={{ opacity: 1, y: 0 }}
                       exit={reduceMotion ? { opacity: 0 } : { opacity: 0, y: -4 }}
                       transition={{ duration: 0.16, ease: [0.23, 1, 0.32, 1] }}
+                      onDragOver={(e) => {
+                        e.preventDefault();
+                        e.dataTransfer.dropEffect = "move";
+                        setDragOverProjectId(proj.id);
+                      }}
+                      onDragLeave={() =>
+                        setDragOverProjectId((cur) => (cur === proj.id ? null : cur))
+                      }
+                      onDrop={(e) => {
+                        e.preventDefault();
+                        const sid = e.dataTransfer.getData("text/plain");
+                        if (sid) assignSessionToProject(sid, proj.id);
+                        setDragOverProjectId(null);
+                      }}
                       className={cn(
                         "group flex min-h-8 items-center gap-1 rounded-xl px-2 py-1 transition-colors duration-150",
-                        isSelected
-                          ? "bg-[var(--accent-primary-soft)] font-medium text-[var(--text-primary)]"
-                          : "text-[var(--text-secondary)] hover:bg-[var(--bg-well)]"
+                        isDragTarget
+                          ? "bg-[var(--accent-primary-soft)] ring-1 ring-[var(--accent-primary)] font-medium text-[var(--text-primary)]"
+                          : isSelected
+                            ? "bg-[var(--accent-primary-soft)] font-medium text-[var(--text-primary)]"
+                            : "text-[var(--text-secondary)] hover:bg-[var(--bg-well)]"
                       )}
                     >
                       {isEditing ? (
@@ -698,6 +769,9 @@ export function StudioView() {
                   {visibleSessions.map((sess) => {
                     const isSelected = sess.id === activeSessionId;
                     const sessModel = getTargetModelOption(sess.targetModel);
+                    const assignedProjectName = sess.projectId
+                      ? projectNameMap.get(sess.projectId)
+                      : null;
                     return (
                       <motion.div
                         key={sess.id}
@@ -706,8 +780,13 @@ export function StudioView() {
                         animate={{ opacity: 1, y: 0 }}
                         exit={reduceMotion ? { opacity: 0 } : { opacity: 0, y: -4 }}
                         transition={{ duration: 0.16, ease: [0.23, 1, 0.32, 1] }}
+                        draggable
+                        onDragStartCapture={(e) => {
+                          e.dataTransfer.setData("text/plain", sess.id);
+                          e.dataTransfer.effectAllowed = "move";
+                        }}
                         className={cn(
-                          "group flex min-h-9 items-center gap-2 rounded-xl px-2.5 py-1.5 transition-colors duration-150",
+                          "group flex min-h-9 items-center gap-1.5 rounded-xl px-2.5 py-1.5 transition-colors duration-150",
                           isSelected
                             ? "border border-[var(--border-subtle)] bg-[var(--bg-surface)]/92 shadow-xs"
                             : "border border-transparent hover:bg-[var(--bg-well)]"
@@ -718,24 +797,94 @@ export function StudioView() {
                           onClick={() => selectSession(sess.id)}
                           className="flex min-w-0 flex-1 items-center gap-2 text-left"
                         >
-                          <ModelBrandIcon family={sessModel.brand} className="size-3.5" />
-                          <span
-                            className={cn(
-                              "truncate text-xs",
-                              isSelected
-                                ? "font-medium text-[var(--text-primary)]"
-                                : "text-[var(--text-secondary)]"
-                            )}
-                          >
-                            {sess.title}
-                          </span>
+                          <ModelBrandIcon family={sessModel.brand} className="size-3.5 shrink-0" />
+                          <div className="flex min-w-0 flex-1 flex-col">
+                            <span
+                              className={cn(
+                                "truncate text-xs",
+                                isSelected
+                                  ? "font-medium text-[var(--text-primary)]"
+                                  : "text-[var(--text-secondary)]"
+                              )}
+                            >
+                              {sess.title}
+                            </span>
+                            {activeProjectId === null && assignedProjectName ? (
+                              <span className="truncate font-mono text-[9.5px] text-[var(--text-muted)]">
+                                {assignedProjectName}
+                              </span>
+                            ) : null}
+                          </div>
                         </button>
+
+                        {/* Move chat to Project menu */}
+                        {projects.length > 0 || sess.projectId ? (
+                          <DropdownMenu>
+                            <DropdownMenuTrigger
+                              render={
+                                <button
+                                  type="button"
+                                  aria-label={`Move ${sess.title} to project`}
+                                  title="Move to project"
+                                  className="flex size-6 shrink-0 items-center justify-center rounded-md text-[var(--text-muted)] opacity-0 transition-opacity duration-150 hover:bg-[var(--bg-well-hover)] hover:text-[var(--text-primary)] group-hover:opacity-100 focus-visible:opacity-100"
+                                />
+                              }
+                            >
+                              <FolderInput className="size-3" />
+                            </DropdownMenuTrigger>
+                            <DropdownMenuContent
+                              align="end"
+                              className="popover-surface w-44 rounded-xl p-1.5"
+                            >
+                              <DropdownMenuGroup className="flex flex-col gap-0.5">
+                                <DropdownMenuItem
+                                  onClick={() => assignSessionToProject(sess.id, null)}
+                                  className={cn(
+                                    "flex h-8 items-center justify-between rounded-lg px-2.5 text-xs",
+                                    sess.projectId === null
+                                      ? "bg-[var(--accent-primary-soft)] font-medium text-[var(--text-primary)]"
+                                      : "text-[var(--text-secondary)]"
+                                  )}
+                                >
+                                  <span className="truncate">No Project</span>
+                                  {sess.projectId === null ? (
+                                    <Check className="size-3 text-[var(--accent-primary)]" />
+                                  ) : null}
+                                </DropdownMenuItem>
+                                {projects.map((p) => {
+                                  const assigned = sess.projectId === p.id;
+                                  return (
+                                    <DropdownMenuItem
+                                      key={p.id}
+                                      onClick={() => assignSessionToProject(sess.id, p.id)}
+                                      className={cn(
+                                        "flex h-8 items-center justify-between rounded-lg px-2.5 text-xs",
+                                        assigned
+                                          ? "bg-[var(--accent-primary-soft)] font-medium text-[var(--text-primary)]"
+                                          : "text-[var(--text-secondary)]"
+                                      )}
+                                    >
+                                      <span className="flex min-w-0 items-center gap-1.5">
+                                        <Folder className="size-3 shrink-0 text-[var(--text-muted)]" />
+                                        <span className="truncate">{p.name}</span>
+                                      </span>
+                                      {assigned ? (
+                                        <Check className="size-3 shrink-0 text-[var(--accent-primary)]" />
+                                      ) : null}
+                                    </DropdownMenuItem>
+                                  );
+                                })}
+                              </DropdownMenuGroup>
+                            </DropdownMenuContent>
+                          </DropdownMenu>
+                        ) : null}
+
                         {sessions.length > 1 ? (
                           <button
                             type="button"
                             onClick={() => deleteSession(sess.id)}
                             aria-label={`Delete ${sess.title}`}
-                            className="flex size-6 shrink-0 items-center justify-center rounded-md text-[var(--text-muted)] opacity-0 transition-opacity duration-150 hover:bg-[var(--bg-well-hover)] hover:text-[var(--text-primary)] group-hover:opacity-100 focus-visible:opacity-100"
+                            className="flex size-6 shrink-0 items-center justify-center rounded-md text-[var(--text-muted)] opacity-0 transition-opacity duration-150 hover:bg-[var(--bg-well-hover)] hover:text-red-500 group-hover:opacity-100 focus-visible:opacity-100"
                           >
                             <Trash2 className="size-3" />
                           </button>
@@ -762,7 +911,7 @@ export function StudioView() {
                         : { type: "spring", bounce: 0, duration: 0.26 }
                     }
                     style={{ transformOrigin: "bottom left" }}
-                    className="liquid-glass-panel absolute bottom-[52px] left-0 z-40 flex w-[264px] flex-col gap-3 rounded-2xl p-3.5"
+                    className="popover-surface absolute bottom-[52px] left-0 z-40 flex w-[264px] flex-col gap-3 rounded-2xl p-3.5"
                   >
                     <div className="flex items-center justify-between gap-2">
                       <span className="text-[11px] font-medium uppercase tracking-[0.05em] text-[var(--text-muted)]">
@@ -922,19 +1071,11 @@ export function StudioView() {
               <Tooltip>
                 <TooltipTrigger
                   render={
-                    <Button
-                      variant="ghost"
-                      size="icon-sm"
-                      onClick={toggleTheme}
-                      aria-label={theme === "light" ? "Switch to dark mode" : "Switch to light mode"}
-                      className="size-11 shrink-0 rounded-xl border border-[var(--border-subtle)] bg-[var(--bg-well)] text-[var(--text-secondary)] hover:bg-[var(--bg-well-hover)] hover:text-[var(--text-primary)]"
-                    >
-                      {theme === "light" ? (
-                        <Moon className="size-4" />
-                      ) : (
-                        <Sun className="size-4" />
-                      )}
-                    </Button>
+                    <ThemeToggleButton
+                      theme={theme}
+                      onToggle={toggleTheme}
+                      className="size-11 shrink-0 rounded-xl border border-[var(--border-subtle)] bg-[var(--bg-well)] hover:bg-[var(--bg-well-hover)]"
+                    />
                   }
                 />
                 <TooltipContent>
@@ -946,8 +1087,9 @@ export function StudioView() {
         ) : null}
       </AnimatePresence>
 
-      {/* Main Studio Stage */}
-      <div className="relative flex min-w-0 flex-1 flex-col">
+      {/* Main Studio Stage + Right Split-Pane Artifact Document */}
+      <div className="flex min-w-0 flex-1 overflow-hidden">
+        <div className="relative flex min-w-0 flex-1 flex-col">
         {/* Floating Liquid Glass Top Chrome */}
         <header className="pointer-events-none absolute inset-x-0 top-0 z-20 px-4 pt-3.5">
           <div className="liquid-glass-chrome pointer-events-auto mx-auto flex h-[54px] w-full max-w-[1040px] items-center justify-between gap-2.5 rounded-2xl px-2.5">
@@ -1010,7 +1152,7 @@ export function StudioView() {
 
                 <DropdownMenuContent
                   align="end"
-                  className="liquid-glass-panel w-[228px] rounded-2xl p-2"
+                  className="popover-surface w-[228px] rounded-2xl p-2"
                 >
                   <div
                     role="tablist"
@@ -1082,7 +1224,10 @@ export function StudioView() {
               <div
                 role="radiogroup"
                 aria-label="Output Stack"
-                className="hidden items-center gap-0.5 rounded-xl bg-[var(--seg-track-bg)] p-1 lg:flex"
+                className={cn(
+                  "hidden items-center gap-0.5 rounded-xl bg-[var(--seg-track-bg)] p-1",
+                  activeArtifactMessage ? "2xl:flex" : "lg:flex"
+                )}
               >
                 {TECH_STACKS.map((s) => {
                   const isActive = stack === s.id;
@@ -1179,9 +1324,14 @@ export function StudioView() {
           onScroll={handleScroll}
           className="studio-scroll-mask min-h-0 flex-1 overflow-y-auto px-6 pt-24 pb-44"
         >
-          <div className="mx-auto flex w-full max-w-[740px] flex-col gap-7">
+          <div
+            className={cn(
+              "mx-auto flex w-full max-w-[740px] flex-col gap-7",
+              messages.length === 0 && "min-h-full justify-center"
+            )}
+          >
             {messages.length === 0 ? (
-              <div className="flex flex-col items-center gap-9 pt-14 text-center">
+              <div className="flex flex-col items-center gap-9 text-center">
                 {/* Dynamic Rotating Sentient Greeting (Smooth crossfade on new spec) */}
                 <AnimatePresence mode="wait">
                   <motion.div
@@ -1256,9 +1406,7 @@ export function StudioView() {
                       </span>
                     </div>
                     <div className="surface-card max-w-[82%] rounded-2xl px-4 py-3 text-sm leading-[1.55] text-[var(--text-primary)]">
-                      <p className="whitespace-pre-wrap text-pretty">
-                        {msg.rawContent}
-                      </p>
+                      <MarkdownRenderer content={msg.rawContent} tone="primary" />
                     </div>
                   </motion.article>
                 ) : (
@@ -1268,6 +1416,8 @@ export function StudioView() {
                     targetBrand={currentModel.brand}
                     targetModelLabel={`${currentModel.familyLabel} · ${currentModel.displayName}`}
                     sessionTitle={activeSession?.title ?? "frame-specification"}
+                    isArtifactOpen={activeArtifactMessageId === msg.id}
+                    onOpenArtifact={() => openArtifact(msg.id)}
                     onSubmitDiscovery={(summary) => void sendPrompt(summary)}
                   />
                 )
@@ -1307,6 +1457,7 @@ export function StudioView() {
         <footer className="pointer-events-none absolute inset-x-0 bottom-0 z-20 px-6 pb-5">
           <div className="liquid-glass-composer pointer-events-auto mx-auto flex w-full max-w-[740px] flex-col gap-2 rounded-[24px] p-2.5">
             <Textarea
+              ref={textareaRef}
               value={draft}
               onChange={(e) => setDraft(e.target.value)}
               onKeyDown={(e) => {
@@ -1320,8 +1471,8 @@ export function StudioView() {
                   ? "Describe a UI decision or component to audit…"
                   : `Describe what to build for ${currentModel.displayName}…`
               }
-              rows={2}
-              className="min-h-[48px] max-h-40 w-full resize-none border-0 bg-transparent px-3 py-1.5 text-sm leading-[1.5] text-[var(--text-primary)] placeholder:text-[var(--text-muted)] shadow-none focus-visible:ring-0"
+              rows={1}
+              className="min-h-[44px] max-h-40 w-full resize-none border-0 bg-transparent dark:bg-transparent px-3 py-[11px] text-sm leading-[22px] text-[var(--text-primary)] placeholder:text-[var(--text-muted)] shadow-none focus-visible:ring-0"
             />
 
             <div className="flex items-center justify-between gap-2 px-1.5 pb-0.5">
@@ -1370,6 +1521,24 @@ export function StudioView() {
             </div>
           </div>
         </footer>
+        </div>
+
+        {/* Claude Artifacts / Gemini Canvas Right Specification Document Pane */}
+        <AnimatePresence initial={false}>
+          {activeArtifactMessage ? (
+            <ArtifactPane
+              key={activeArtifactMessage.id}
+              title={activeSession?.title ?? "Blueprint Specification"}
+              handoffPrompt={activeArtifactMessage.parsed?.handoffPrompt ?? ""}
+              breakdown={activeArtifactMessage.breakdown}
+              targetBrand={currentModel.brand}
+              targetModelLabel={`${currentModel.familyLabel} · ${currentModel.displayName}`}
+              isStreaming={Boolean(activeArtifactMessage.parsed?.handoffStreaming)}
+              isRefining={Boolean(activeArtifactMessage.isRefining)}
+              onClose={closeArtifact}
+            />
+          ) : null}
+        </AnimatePresence>
       </div>
     </div>
   );

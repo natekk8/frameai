@@ -196,7 +196,7 @@ export function CommandPalette() {
         aria-modal="true"
         aria-label="Command Palette"
         onKeyDown={handleKeyDown}
-        className="liquid-glass-panel flex w-full max-w-[520px] flex-col overflow-hidden rounded-[22px]"
+        className="popover-surface flex w-full max-w-[520px] flex-col overflow-hidden rounded-[22px]"
       >
         <div className="flex items-center gap-2.5 border-b border-[var(--border-subtle)] px-4 py-3">
           <Search className="size-4 shrink-0 text-[var(--text-muted)]" />
@@ -208,7 +208,7 @@ export function CommandPalette() {
               setSelectedIndex(0);
             }}
             placeholder="Search commands, models, or stacks…"
-            className="h-9 border-0 bg-transparent px-0 text-sm shadow-none focus-visible:ring-0"
+            className="h-9 border-0 bg-transparent dark:bg-transparent px-0 text-sm shadow-none focus-visible:ring-0"
           />
           <span className="shrink-0 rounded-md border border-[var(--border-subtle)] bg-[var(--bg-well)] px-1.5 py-0.5 font-mono text-[10px] text-[var(--text-muted)]">
             ESC

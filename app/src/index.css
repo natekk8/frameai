@@ -265,6 +265,24 @@
     0 24px 52px -18px rgba(0, 0, 0, 0.68);
 }
 
+/* Fully opaque crisp popover surface for menus & dropdowns over dense text */
+.popover-surface {
+  background: #fffcf9;
+  border: 1px solid rgba(72, 33, 69, 0.12);
+  box-shadow:
+    inset 0 1px 0 rgba(255, 255, 255, 1),
+    0 20px 44px -14px rgba(72, 33, 69, 0.24),
+    0 4px 12px -4px rgba(72, 33, 69, 0.12);
+}
+
+.dark .popover-surface {
+  background: #1f1824;
+  border: 1px solid rgba(255, 230, 208, 0.15);
+  box-shadow:
+    inset 0 1px 0 rgba(255, 245, 236, 0.1),
+    0 22px 48px -14px rgba(0, 0, 0, 0.78);
+}
+
 .liquid-glass-pill {
   background: linear-gradient(
     180deg,

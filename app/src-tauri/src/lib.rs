@@ -123,6 +123,23 @@ pub struct SetupResult {
     pub num_ctx: u32,
 }
 
+#[derive(Debug, Clone, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct ChatMessageInput {
+    pub role: String,
+    pub content: String,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct ChatChunkEvent {
+    pub request_id: String,
+    pub thinking: Option<String>,
+    pub content: Option<String>,
+    pub done: bool,
+    pub error: Option<String>,
+}
+
 #[derive(Debug, Deserialize)]
 struct OllamaTagsResponse {
     models: Option<Vec<OllamaTagItem>>,
@@ -481,6 +498,7 @@ async fn ensure_ollama_running(ollama_bin: &str) -> Result<Vec<String>, String> 
     let mut serve_cmd = Command::new(ollama_bin);
     serve_cmd
         .arg("serve")
+        .env("OLLAMA_ORIGINS", "*")
         .stdin(Stdio::null())
         .stdout(Stdio::null())
         .stderr(Stdio::null());
@@ -946,6 +964,103 @@ async fn install_frame_model(
     })
 }
 
+#[tauri::command]
+async fn ollama_chat_stream(
+    app: AppHandle,
+    request_id: String,
+    model: String,
+    messages: Vec<ChatMessageInput>,
+    num_ctx: u32,
+    temperature: f32,
+) -> Result<(), String> {
+    if fetch_ollama_tags().await.is_err() {
+        if let Some(bin) = resolve_ollama_binary() {
+            let _ = ensure_ollama_running(&bin).await;
+        }
+    }
+
+    let client = reqwest::Client::builder()
+        .timeout(Duration::from_secs(600))
+        .build()
+        .map_err(|e| e.to_string())?;
+
+    let payload = serde_json::json!({
+        "model": model,
+        "stream": true,
+        "options": {
+            "num_ctx": num_ctx,
+            "temperature": temperature
+        },
+        "messages": messages
+    });
+
+    let resp = client
+        .post("http://127.0.0.1:11434/api/chat")
+        .json(&payload)
+        .send()
+        .await
+        .map_err(|e| format!("Could not reach local Ollama runtime: {e}"))?;
+
+    if !resp.status().is_success() {
+        let status = resp.status();
+        let body = resp.text().await.unwrap_or_default();
+        return Err(format!("Ollama API error ({status}): {body}"));
+    }
+
+    let mut stream = resp.bytes_stream();
+    let mut buffer = String::new();
+
+    while let Some(chunk_res) = stream.next().await {
+        let bytes = chunk_res.map_err(|e| format!("Stream read error: {e}"))?;
+        buffer.push_str(&String::from_utf8_lossy(&bytes));
+
+        while let Some(pos) = buffer.find('\n') {
+            let line = buffer[..pos].trim().to_string();
+            buffer.drain(..=pos);
+            if line.is_empty() {
+                continue;
+            }
+            if let Ok(val) = serde_json::from_str::<serde_json::Value>(&line) {
+                let thinking = val
+                    .get("message")
+                    .and_then(|m| m.get("thinking"))
+                    .and_then(|v| v.as_str())
+                    .map(|s| s.to_string());
+                let content = val
+                    .get("message")
+                    .and_then(|m| m.get("content"))
+                    .and_then(|v| v.as_str())
+                    .map(|s| s.to_string());
+                let done = val.get("done").and_then(|v| v.as_bool()).unwrap_or(false);
+
+                let _ = app.emit(
+                    "ollama-chat-chunk",
+                    ChatChunkEvent {
+                        request_id: request_id.clone(),
+                        thinking,
+                        content,
+                        done,
+                        error: None,
+                    },
+                );
+            }
+        }
+    }
+
+    let _ = app.emit(
+        "ollama-chat-chunk",
+        ChatChunkEvent {
+            request_id,
+            thinking: None,
+            content: None,
+            done: true,
+            error: None,
+        },
+    );
+
+    Ok(())
+}
+
 #[cfg_attr(mobile, tauri::mobile_entry_point)]
 pub fn run() {
     tauri::Builder::default()
@@ -955,7 +1070,8 @@ pub fn run() {
             scan_hardware,
             fetch_model_manifest,
             install_ollama_silent,
-            install_frame_model
+            install_frame_model,
+            ollama_chat_stream
         ])
         .run(tauri::generate_context!())
         .expect("error while running Frame");

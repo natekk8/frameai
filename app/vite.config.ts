@@ -14,6 +14,13 @@ export default defineConfig({
   server: {
     port: 1420,
     strictPort: true,
+    proxy: {
+      "/ollama": {
+        target: "http://127.0.0.1:11434",
+        changeOrigin: true,
+        rewrite: (p) => p.replace(/^\/ollama/, ""),
+      },
+    },
     watch: {
       ignored: ["**/src-tauri/**"],
     },

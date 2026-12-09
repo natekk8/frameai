@@ -7,7 +7,167 @@ export interface OllamaMessage {
   content: string;
 }
 
-const OLLAMA_CHAT_URL = "http://127.0.0.1:11434/api/chat";
+interface ChatChunkPayload {
+  requestId: string;
+  thinking?: string | null;
+  content?: string | null;
+  done: boolean;
+  error?: string | null;
+}
+
+function isTauriEnv(): boolean {
+  return typeof window !== "undefined" && "__TAURI_INTERNALS__" in window;
+}
+
+/**
+ * Combines Ollama's separated `message.thinking` and `message.content` streams
+ * (used by Qwen 3 / Qwen 3.5 thinking models) into the unified `<think>...</think>\n...`
+ * format expected by Frame's parser & reward engine.
+ */
+function combineThinkingAndContent(thinkingAcc: string, contentAcc: string): string {
+  if (!thinkingAcc) return contentAcc;
+  if (contentAcc.trimStart().startsWith("<think>")) return contentAcc;
+  if (contentAcc.length > 0) {
+    return `<think>\n${thinkingAcc}\n</think>\n${contentAcc}`;
+  }
+  return `<think>\n${thinkingAcc}`;
+}
+
+async function streamViaTauri(params: {
+  modelTag: string;
+  messages: OllamaMessage[];
+  numCtx: number;
+  temperature: number;
+  signal?: AbortSignal;
+  onToken: (accumulated: string) => void;
+}): Promise<string> {
+  const { invoke } = await import("@tauri-apps/api/core");
+  const { listen } = await import("@tauri-apps/api/event");
+
+  const requestId = crypto.randomUUID();
+  let thinkingAcc = "";
+  let contentAcc = "";
+  let aborted = false;
+
+  const onAbort = () => {
+    aborted = true;
+  };
+  params.signal?.addEventListener("abort", onAbort, { once: true });
+
+  const unlisten = await listen<ChatChunkPayload>("ollama-chat-chunk", (event) => {
+    const payload = event.payload;
+    if (payload.requestId !== requestId || aborted) return;
+    if (payload.thinking) thinkingAcc += payload.thinking;
+    if (payload.content) contentAcc += payload.content;
+    if (payload.thinking || payload.content) {
+      params.onToken(combineThinkingAndContent(thinkingAcc, contentAcc));
+    }
+  });
+
+  try {
+    await invoke("ollama_chat_stream", {
+      requestId,
+      model: params.modelTag,
+      messages: params.messages,
+      numCtx: params.numCtx,
+      temperature: params.temperature,
+    });
+  } finally {
+    unlisten();
+    params.signal?.removeEventListener("abort", onAbort);
+  }
+
+  if (aborted) {
+    throw new DOMException("Aborted", "AbortError");
+  }
+
+  return combineThinkingAndContent(thinkingAcc, contentAcc);
+}
+
+async function streamViaHttp(params: {
+  modelTag: string;
+  messages: OllamaMessage[];
+  numCtx: number;
+  temperature: number;
+  signal?: AbortSignal;
+  onToken: (accumulated: string) => void;
+}): Promise<string> {
+  const body = JSON.stringify({
+    model: params.modelTag,
+    stream: true,
+    options: {
+      num_ctx: params.numCtx,
+      temperature: params.temperature,
+    },
+    messages: params.messages,
+  });
+
+  // In Vite dev preview, use same-origin proxy `/ollama/api/chat` to avoid CORS `Failed to fetch`
+  const endpoints = ["/ollama/api/chat", "http://127.0.0.1:11434/api/chat"];
+  let response: Response | null = null;
+  let lastError: unknown = null;
+
+  for (const url of endpoints) {
+    try {
+      const resp = await fetch(url, {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        signal: params.signal,
+        body,
+      });
+      if (resp.ok && resp.body) {
+        response = resp;
+        break;
+      }
+      if (resp.status !== 404) {
+        throw new Error(`Ollama API error (${resp.status})`);
+      }
+    } catch (err) {
+      if (err instanceof DOMException && err.name === "AbortError") throw err;
+      lastError = err;
+    }
+  }
+
+  if (!response || !response.body) {
+    throw lastError instanceof Error
+      ? new Error(`Cannot connect to Ollama (${lastError.message}). Make sure Ollama is running.`)
+      : new Error("Cannot connect to local Ollama at http://127.0.0.1:11434");
+  }
+
+  const reader = response.body.getReader();
+  const decoder = new TextDecoder();
+  let buffer = "";
+  let thinkingAcc = "";
+  let contentAcc = "";
+
+  while (true) {
+    const { done, value } = await reader.read();
+    if (done) break;
+    buffer += decoder.decode(value, { stream: true });
+    const lines = buffer.split("\n");
+    buffer = lines.pop() ?? "";
+
+    for (const line of lines) {
+      const trimmed = line.trim();
+      if (!trimmed) continue;
+      try {
+        const chunk = JSON.parse(trimmed) as {
+          message?: { thinking?: string; content?: string };
+          done?: boolean;
+        };
+        if (chunk.message?.thinking) thinkingAcc += chunk.message.thinking;
+        if (chunk.message?.content) contentAcc += chunk.message.content;
+        if (chunk.message?.thinking || chunk.message?.content) {
+          params.onToken(combineThinkingAndContent(thinkingAcc, contentAcc));
+        }
+      } catch {
+        // Ignore partial chunk
+      }
+    }
+  }
+
+  return combineThinkingAndContent(thinkingAcc, contentAcc);
+}
 
 export async function streamOllamaChat(params: {
   modelTag?: string;
@@ -23,64 +183,110 @@ export async function streamOllamaChat(params: {
     content: buildScaffoldSystemMessage(params.scaffold),
   };
 
-  const response = await fetch(OLLAMA_CHAT_URL, {
-    method: "POST",
-    headers: { "Content-Type": "application/json" },
+  const fullMessages = [systemMessage, ...params.messages];
+  const modelTag = params.modelTag || "frame-1-preview-4b";
+
+  if (isTauriEnv()) {
+    return streamViaTauri({
+      modelTag,
+      messages: fullMessages,
+      numCtx: quantProfile.numCtx,
+      temperature: 0.2,
+      signal: params.signal,
+      onToken: params.onToken,
+    });
+  }
+
+  return streamViaHttp({
+    modelTag,
+    messages: fullMessages,
+    numCtx: quantProfile.numCtx,
+    temperature: 0.2,
     signal: params.signal,
-    body: JSON.stringify({
-      model: params.modelTag || "frame-1-preview-4b",
-      stream: true,
-      options: {
-        num_ctx: quantProfile.numCtx,
-        temperature: 0.2,
-      },
-      messages: [systemMessage, ...params.messages],
-    }),
+    onToken: params.onToken,
   });
-
-  if (!response.ok || !response.body) {
-    throw new Error(`Ollama API error (${response.status})`);
-  }
-
-  const reader = response.body.getReader();
-  const decoder = new TextDecoder();
-  let buffer = "";
-  let accumulated = "";
-
-  while (true) {
-    const { done, value } = await reader.read();
-    if (done) break;
-    buffer += decoder.decode(value, { stream: true });
-    const lines = buffer.split("\n");
-    buffer = lines.pop() ?? "";
-
-    for (const line of lines) {
-      const trimmed = line.trim();
-      if (!trimmed) continue;
-      try {
-        const chunk = JSON.parse(trimmed) as {
-          message?: { content?: string };
-          done?: boolean;
-        };
-        if (chunk.message?.content) {
-          accumulated += chunk.message.content;
-          params.onToken(accumulated);
-        }
-      } catch {
-        // Ignore partial JSON line
-      }
-    }
-  }
-
-  return accumulated;
 }
 
 /**
- * Silent 1-Step Self-Repair:
- * When rewardEngine detects missing rules in a BLUEPRINT_HANDOFF response,
- * sends a focused, single-turn repair request to `frame-1-preview-4b` for ONLY
- * the missing directives before final card rendering.
+ * Generates a concise 2-4 word chat title locally (instant fallback) and optionally
+ * refines it from the compiled blueprint or a fast 1-shot Ollama title call.
  */
+export function deriveQuickTitle(prompt: string): string {
+  const cleaned = prompt
+    .replace(/[`*_#<>[\]()]/g, " ")
+    .replace(
+      /^(?:please\s+|can you\s+|i want to\s+|help me\s+|let's\s+)?(?:design|build|create|architect|make|critique|audit|review|zaprojektuj|stwórz|zbuduj|zrób|napisz|oceń|skrytykuj|chcę zrobić|chce zrobic)\s+(?:me\s+|mi\s+)?(?:a\s+|an\s+|the\s+|nową\s+|nowy\s+|aplikację\s+|aplikacje\s+|stronę\s+|strone\s+)?/i,
+      ""
+    )
+    .replace(/\s+/g, " ")
+    .trim();
+
+  const words = cleaned
+    .split(" ")
+    .filter((w) => w.length > 1)
+    .slice(0, 4);
+
+  if (words.length === 0) return "New Specification";
+
+  return words
+    .map((w) => w.charAt(0).toUpperCase() + w.slice(1))
+    .join(" ")
+    .replace(/[.,:;!?]+$/, "");
+}
+
+export async function generateSmartTitle(params: {
+  prompt: string;
+  modelTag?: string;
+}): Promise<string | null> {
+  const modelTag = params.modelTag || "frame-1-preview-4b";
+  const messages: OllamaMessage[] = [
+    {
+      role: "system",
+      content:
+        "Return ONLY a concise 2 to 4 word title summarizing the product or UI request. Same language as the user. No quotes, no markdown, no punctuation, no reasoning.",
+    },
+    {
+      role: "user",
+      content: params.prompt.slice(0, 400),
+    },
+  ];
+
+  try {
+    let raw = "";
+    if (isTauriEnv()) {
+      raw = await streamViaTauri({
+        modelTag,
+        messages,
+        numCtx: 1024,
+        temperature: 0.1,
+        onToken: () => {},
+      });
+    } else {
+      raw = await streamViaHttp({
+        modelTag,
+        messages,
+        numCtx: 1024,
+        temperature: 0.1,
+        onToken: () => {},
+      });
+    }
+
+    const stripped = raw
+      .replace(/<think>[\s\S]*?<\/think>/gi, "")
+      .replace(/<\/?[^>]+>/g, "")
+      .replace(/["'`*#]/g, "")
+      .split("\n")
+      .map((l) => l.trim())
+      .find((l) => l.length >= 2);
+
+    if (!stripped) return null;
+    const short = stripped.split(/\s+/).slice(0, 5).join(" ").replace(/[.:;!?]+$/, "");
+    return short.length >= 2 && short.length <= 48 ? short : null;
+  } catch {
+    return null;
+  }
+}
+
 export async function selfRepairHandoff(params: {
   modelTag?: string;
   originalCompletion: string;

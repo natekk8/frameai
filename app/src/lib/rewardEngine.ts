@@ -29,6 +29,7 @@ export interface ParsedFrameResponse {
   preamble: string;
   discoveryCards: DiscoveryCard[] | null;
   handoffPrompt: string | null;
+  handoffStreaming: boolean;
   mode: FrameOutputMode;
 }
 
@@ -165,40 +166,123 @@ function validateDiscoveryCardsSchema(raw: unknown): { valid: boolean; reason?: 
   return { valid: true };
 }
 
+/**
+ * Resilient extractor for UI rendering of <discovery_cards> JSON.
+ * Handles fenced code blocks, trailing commas, wrapper objects, missing allow_other,
+ * or string-only options so interactive question cards ALWAYS render.
+ */
+function extractDiscoveryCardsForUI(rawBlock: string): DiscoveryCard[] | null {
+  let cleaned = rawBlock.trim();
+  cleaned = cleaned.replace(/^```(?:json)?\s*/i, "").replace(/\s*```$/i, "").trim();
+  cleaned = cleaned.replace(/,\s*([}\]])/g, "$1");
+
+  const firstBracket = cleaned.indexOf("[");
+  const lastBracket = cleaned.lastIndexOf("]");
+  if (firstBracket !== -1 && lastBracket > firstBracket) {
+    cleaned = cleaned.slice(firstBracket, lastBracket + 1);
+  }
+
+  try {
+    let parsed: unknown = JSON.parse(cleaned);
+    if (parsed && typeof parsed === "object" && !Array.isArray(parsed)) {
+      const obj = parsed as Record<string, unknown>;
+      if (Array.isArray(obj.cards)) parsed = obj.cards;
+      else if (Array.isArray(obj.questions)) parsed = obj.questions;
+      else parsed = [obj];
+    }
+    if (!Array.isArray(parsed) || parsed.length === 0) return null;
+
+    const normalized: DiscoveryCard[] = [];
+    parsed.forEach((rawItem, idx) => {
+      if (!rawItem || typeof rawItem !== "object") return;
+      const item = rawItem as Record<string, unknown>;
+      const question = String(item.question ?? item.title ?? item.prompt ?? "").trim();
+      if (!question) return;
+      const why = String(item.why ?? item.rationale ?? item.description ?? "").trim();
+      const rawOpts = Array.isArray(item.options)
+        ? item.options
+        : Array.isArray(item.choices)
+          ? item.choices
+          : [];
+
+      const options: DiscoveryCardOption[] = [];
+      for (const opt of rawOpts) {
+        if (typeof opt === "string" && opt.trim()) {
+          options.push({ label: opt.trim(), description: "" });
+        } else if (opt && typeof opt === "object") {
+          const o = opt as Record<string, unknown>;
+          const label = String(o.label ?? o.title ?? o.name ?? o.value ?? "").trim();
+          const description = String(o.description ?? o.detail ?? o.summary ?? "").trim();
+          if (label) options.push({ label, description });
+        }
+      }
+
+      if (options.length >= 1) {
+        normalized.push({
+          id: String(item.id ?? `decision_${idx + 1}`),
+          question,
+          why,
+          options,
+          allow_other: item.allow_other !== false,
+        });
+      }
+    });
+
+    return normalized.length > 0 ? normalized : null;
+  } catch {
+    return null;
+  }
+}
+
 export function parseFrameResponse(rawCompletion: string, forcedCritique = false): ParsedFrameResponse {
   const normalized = normalizeThinkPrefix(rawCompletion);
   const thinkMatch = RE_THINK.exec(normalized);
-  const think = thinkMatch ? thinkMatch[1].trim() : null;
-  const afterThink = thinkMatch ? normalized.slice(thinkMatch[0].length).trim() : normalized.trim();
+  let think = thinkMatch ? thinkMatch[1].trim() : null;
+  let afterThink = thinkMatch ? normalized.slice(thinkMatch[0].length).trim() : normalized.trim();
+
+  if (!thinkMatch && normalized.trimStart().startsWith("<think>") && !normalized.includes("</think>")) {
+    think = normalized.replace(/^\s*<think>/, "").trim();
+    afterThink = "";
+  }
 
   const cardsMatch = RE_DISCOVERY_CARDS.exec(afterThink);
   const handoffMatch = RE_HANDOFF.exec(afterThink);
 
-  let discoveryCards: DiscoveryCard[] | null = null;
-  if (cardsMatch) {
-    try {
-      const parsed = JSON.parse(cardsMatch[1].trim());
-      if (validateDiscoveryCardsSchema(parsed).valid) {
-        discoveryCards = parsed as DiscoveryCard[];
-      }
-    } catch {
-      discoveryCards = null;
+  const discoveryCards = cardsMatch ? extractDiscoveryCardsForUI(cardsMatch[1]) : null;
+
+  let handoffPrompt: string | null = handoffMatch ? handoffMatch[1].trim() : null;
+  let handoffStreaming = false;
+  let handoffStartIdx = handoffMatch ? handoffMatch.index : -1;
+
+  if (handoffPrompt === null) {
+    const openIdx = afterThink.indexOf("<handoff_prompt>");
+    if (openIdx !== -1) {
+      handoffStartIdx = openIdx;
+      handoffPrompt = afterThink.slice(openIdx + "<handoff_prompt>".length).trim();
+      handoffStreaming = true;
     }
   }
-
-  const handoffPrompt = handoffMatch ? handoffMatch[1].trim() : null;
 
   let preamble = afterThink;
   if (cardsMatch) {
     preamble = afterThink.slice(0, cardsMatch.index).trim();
-  } else if (handoffMatch) {
-    preamble = afterThink.slice(0, handoffMatch.index).trim();
+  } else if (handoffStartIdx !== -1) {
+    preamble = afterThink.slice(0, handoffStartIdx).trim();
+  } else if (afterThink.includes("<discovery_cards>")) {
+    preamble = afterThink.slice(0, afterThink.indexOf("<discovery_cards>")).trim();
   }
+
+  const cleanBodyText = afterThink
+    .replace(RE_DISCOVERY_CARDS, "")
+    .replace(RE_HANDOFF, "")
+    .replace(/<discovery_cards>[\s\S]*$/i, "")
+    .replace(/<handoff_prompt>[\s\S]*$/i, "")
+    .trim();
 
   let mode: FrameOutputMode = "DISCOVERY_LONG";
   if (handoffPrompt !== null || afterThink.includes("<handoff_prompt>")) {
     mode = "BLUEPRINT_HANDOFF";
-  } else if (cardsMatch) {
+  } else if (cardsMatch || afterThink.includes("<discovery_cards>")) {
     mode = "DISCOVERY_SHORT";
   } else if (forcedCritique || RE_ASSERTIVE_REJECTION.test(afterThink)) {
     mode = "DESIGN_CRITIQUE";
@@ -206,10 +290,11 @@ export function parseFrameResponse(rawCompletion: string, forcedCritique = false
 
   return {
     think,
-    bodyText: afterThink,
+    bodyText: cleanBodyText,
     preamble,
     discoveryCards,
     handoffPrompt,
+    handoffStreaming,
     mode,
   };
 }
