@@ -2,6 +2,7 @@ import { useState } from "react";
 import ReactMarkdown from "react-markdown";
 import remarkGfm from "remark-gfm";
 import { Check, Copy } from "lucide-react";
+import { copyToClipboard } from "@/lib/clipboard";
 import { cn } from "@/lib/utils";
 
 interface MarkdownRendererProps {
@@ -20,7 +21,8 @@ function CodeBlock({
   const [copied, setCopied] = useState(false);
 
   const handleCopy = async () => {
-    await navigator.clipboard.writeText(code);
+    const ok = await copyToClipboard(code);
+    if (!ok) return;
     setCopied(true);
     window.setTimeout(() => setCopied(false), 1600);
   };
@@ -58,7 +60,7 @@ export function MarkdownRenderer({
   return (
     <div
       className={cn(
-        "min-w-0 break-words text-sm leading-[1.65]",
+        "min-w-0 select-text break-words text-sm leading-[1.65]",
         bodyTone,
         className
       )}

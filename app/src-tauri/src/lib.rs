@@ -972,6 +972,7 @@ async fn ollama_chat_stream(
     messages: Vec<ChatMessageInput>,
     num_ctx: u32,
     temperature: f32,
+    think: Option<bool>,
 ) -> Result<(), String> {
     if fetch_ollama_tags().await.is_err() {
         if let Some(bin) = resolve_ollama_binary() {
@@ -984,7 +985,7 @@ async fn ollama_chat_stream(
         .build()
         .map_err(|e| e.to_string())?;
 
-    let payload = serde_json::json!({
+    let mut payload = serde_json::json!({
         "model": model,
         "stream": true,
         "options": {
@@ -993,6 +994,9 @@ async fn ollama_chat_stream(
         },
         "messages": messages
     });
+    if let Some(think_flag) = think {
+        payload["think"] = serde_json::json!(think_flag);
+    }
 
     let resp = client
         .post("http://127.0.0.1:11434/api/chat")

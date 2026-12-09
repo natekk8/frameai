@@ -21,6 +21,7 @@ import {
   TooltipContent,
   TooltipTrigger,
 } from "@/components/ui/tooltip";
+import { copyToClipboard } from "@/lib/clipboard";
 import { extractOklchSwatches } from "@/lib/oklch";
 import type { RewardBreakdown } from "@/lib/rewardEngine";
 import { cn } from "@/lib/utils";
@@ -62,7 +63,8 @@ export function ArtifactPane({
   );
 
   const handleCopyPrompt = async () => {
-    await navigator.clipboard.writeText(handoffPrompt);
+    const ok = await copyToClipboard(handoffPrompt);
+    if (!ok) return;
     setCopiedPrompt(true);
     window.setTimeout(() => setCopiedPrompt(false), 1800);
   };
@@ -84,7 +86,8 @@ export function ArtifactPane({
 
   const handleCopySwatch = async (raw: string, hex: string) => {
     const value = showHex ? hex : raw;
-    await navigator.clipboard.writeText(value);
+    const ok = await copyToClipboard(value);
+    if (!ok) return;
     setCopiedSwatchKey(raw);
     window.setTimeout(() => setCopiedSwatchKey(null), 1400);
   };
@@ -104,122 +107,127 @@ export function ArtifactPane({
       aria-label="Specification Document"
       className="flex h-full w-[48%] min-w-[400px] max-w-[660px] shrink-0 flex-col border-l border-[var(--border-subtle)] bg-[var(--bg-surface)]/92 backdrop-blur-xl"
     >
-      {/* Document Header Bar */}
-      <div className="flex items-center justify-between gap-2.5 border-b border-[var(--border-subtle)] px-4 py-3">
-        <div className="flex min-w-0 items-center gap-2.5">
-          <div className="liquid-glass-pill flex size-8 shrink-0 items-center justify-center rounded-xl">
-            <ModelBrandIcon family={targetBrand} className="size-4" />
-          </div>
-          <div className="flex min-w-0 flex-col">
-            <h2 className="truncate text-sm font-medium tracking-[-0.01em] text-[var(--text-primary)]">
+      {/* Document Header Bar (2 clean non-overlapping rows for any split-pane width) */}
+      <div className="flex flex-col gap-2.5 border-b border-[var(--border-subtle)] px-4 py-3">
+        <div className="flex items-center justify-between gap-2.5">
+          <div className="flex min-w-0 flex-1 items-center gap-2.5">
+            <div className="liquid-glass-pill flex size-8 shrink-0 items-center justify-center rounded-xl">
+              <ModelBrandIcon family={targetBrand} className="size-4" />
+            </div>
+            <h2 className="min-w-0 flex-1 truncate text-sm font-medium tracking-[-0.01em] text-[var(--text-primary)]">
               {title}
             </h2>
-            <div className="flex items-center gap-1.5 text-[11px] text-[var(--text-muted)]">
-              <span>{targetModelLabel}</span>
-              <span>·</span>
-              {isStreaming || isRefining ? (
-                <span className="inline-flex items-center gap-1 font-mono text-[var(--accent-primary)]">
-                  <LoaderCircle className="size-3 animate-spin" />
-                  {isRefining ? "Refining…" : "Writing…"}
-                </span>
-              ) : breakdown ? (
-                <button
-                  type="button"
-                  onClick={() => setShowRules((v) => !v)}
-                  className="inline-flex items-center gap-1 font-mono tabular-nums text-[var(--accent-emerald)] hover:underline"
-                >
-                  <ShieldCheck className="size-3" />
-                  <span>{scorePct}%</span>
-                  <ChevronDown
-                    className={cn(
-                      "size-2.5 transition-transform duration-150",
-                      showRules && "rotate-180"
-                    )}
-                  />
-                </button>
+          </div>
+
+          <div className="flex shrink-0 items-center gap-1.5">
+            <Button
+              size="sm"
+              onClick={() => void handleCopyPrompt()}
+              className="tactile-press h-8 gap-1.5 rounded-xl bg-[var(--accent-primary)] px-3 text-xs font-medium text-[var(--primary-foreground)] hover:bg-[var(--accent-primary-hover)]"
+            >
+              {copiedPrompt ? (
+                <Check className="size-3.5" />
               ) : (
-                <span className="font-mono">Specification</span>
+                <Copy className="size-3.5" />
               )}
-            </div>
+              <span>{copiedPrompt ? "Copied" : "Copy"}</span>
+            </Button>
+
+            <Button
+              variant="ghost"
+              size="icon-sm"
+              onClick={onClose}
+              aria-label="Close document pane"
+              className="size-8 rounded-xl text-[var(--text-muted)] hover:bg-[var(--bg-well-hover)] hover:text-[var(--text-primary)]"
+            >
+              <X className="size-4" />
+            </Button>
           </div>
         </div>
 
-        <div className="flex shrink-0 items-center gap-1.5">
-          {/* Doc / Raw Sliding Pill Toggle */}
-          <div className="flex items-center rounded-xl bg-[var(--seg-track-bg)] p-0.5">
-            {(
-              [
-                { id: "rendered", label: "Doc", icon: FileText },
-                { id: "raw", label: "Raw", icon: Code2 },
-              ] as const
-            ).map((tab) => {
-              const active = viewMode === tab.id;
-              const Icon = tab.icon;
-              return (
-                <button
-                  key={tab.id}
-                  type="button"
-                  onClick={() => setViewMode(tab.id)}
+        <div className="flex items-center justify-between gap-2">
+          <div className="flex min-w-0 items-center gap-1.5 text-[11px] text-[var(--text-muted)]">
+            <span className="truncate">{targetModelLabel}</span>
+            <span>·</span>
+            {isStreaming || isRefining ? (
+              <span className="inline-flex shrink-0 items-center gap-1 font-mono text-[var(--accent-primary)]">
+                <LoaderCircle className="size-3 animate-spin" />
+                {isRefining ? "Refining…" : "Writing…"}
+              </span>
+            ) : breakdown ? (
+              <button
+                type="button"
+                onClick={() => setShowRules((v) => !v)}
+                className="inline-flex shrink-0 items-center gap-1 font-mono tabular-nums text-[var(--accent-emerald)] hover:underline"
+              >
+                <ShieldCheck className="size-3" />
+                <span>{scorePct}%</span>
+                <ChevronDown
                   className={cn(
-                    "relative flex h-7.5 items-center gap-1 rounded-[9px] px-2.5 text-xs transition-colors duration-150",
-                    active
-                      ? "font-medium text-[var(--text-primary)]"
-                      : "text-[var(--text-muted)] hover:text-[var(--text-primary)]"
+                    "size-2.5 transition-transform duration-150",
+                    showRules && "rotate-180"
                   )}
-                >
-                  {active ? (
-                    <motion.span
-                      layoutId="artifact-view-pill"
-                      transition={{ type: "spring", stiffness: 480, damping: 36 }}
-                      className="absolute inset-0 rounded-[9px] border border-[var(--seg-active-border)] bg-[var(--seg-active-bg)] shadow-[var(--seg-active-shadow)]"
-                    />
-                  ) : null}
-                  <Icon className="relative z-10 size-3.5" />
-                  <span className="relative z-10">{tab.label}</span>
-                </button>
-              );
-            })}
+                />
+              </button>
+            ) : (
+              <span className="shrink-0 font-mono">Specification</span>
+            )}
           </div>
 
-          <Tooltip>
-            <TooltipTrigger
-              render={
-                <Button
-                  variant="ghost"
-                  size="icon-sm"
-                  onClick={handleExportMarkdown}
-                  aria-label="Export Markdown"
-                  className="size-8 rounded-xl text-[var(--text-secondary)] hover:bg-[var(--bg-well-hover)] hover:text-[var(--text-primary)]"
-                >
-                  <Download className="size-3.5" />
-                </Button>
-              }
-            />
-            <TooltipContent>Export .spec.md</TooltipContent>
-          </Tooltip>
+          <div className="flex shrink-0 items-center gap-1.5">
+            {/* Doc / Raw Sliding Pill Toggle */}
+            <div className="flex items-center rounded-xl bg-[var(--seg-track-bg)] p-0.5">
+              {(
+                [
+                  { id: "rendered", label: "Doc", icon: FileText },
+                  { id: "raw", label: "Raw", icon: Code2 },
+                ] as const
+              ).map((tab) => {
+                const active = viewMode === tab.id;
+                const Icon = tab.icon;
+                return (
+                  <button
+                    key={tab.id}
+                    type="button"
+                    onClick={() => setViewMode(tab.id)}
+                    className={cn(
+                      "relative flex h-7 items-center gap-1 rounded-[9px] px-2.5 text-xs transition-colors duration-150",
+                      active
+                        ? "font-medium text-[var(--text-primary)]"
+                        : "text-[var(--text-muted)] hover:text-[var(--text-primary)]"
+                    )}
+                  >
+                    {active ? (
+                      <motion.span
+                        layoutId="artifact-view-pill"
+                        transition={{ type: "spring", stiffness: 380, damping: 26, mass: 0.85 }}
+                        className="absolute inset-0 rounded-[9px] border border-[var(--seg-active-border)] bg-[var(--seg-active-bg)] shadow-[var(--seg-active-shadow)]"
+                      />
+                    ) : null}
+                    <Icon className="relative z-10 size-3.5" />
+                    <span className="relative z-10">{tab.label}</span>
+                  </button>
+                );
+              })}
+            </div>
 
-          <Button
-            size="sm"
-            onClick={() => void handleCopyPrompt()}
-            className="h-8 gap-1.5 rounded-xl bg-[var(--accent-primary)] px-3 text-xs font-medium text-[var(--primary-foreground)] hover:bg-[var(--accent-primary-hover)]"
-          >
-            {copiedPrompt ? (
-              <Check className="size-3.5" />
-            ) : (
-              <Copy className="size-3.5" />
-            )}
-            <span>{copiedPrompt ? "Copied" : "Copy"}</span>
-          </Button>
-
-          <Button
-            variant="ghost"
-            size="icon-sm"
-            onClick={onClose}
-            aria-label="Close document pane"
-            className="size-8 rounded-xl text-[var(--text-muted)] hover:bg-[var(--bg-well-hover)] hover:text-[var(--text-primary)]"
-          >
-            <X className="size-4" />
-          </Button>
+            <Tooltip>
+              <TooltipTrigger
+                render={
+                  <Button
+                    variant="ghost"
+                    size="icon-sm"
+                    onClick={handleExportMarkdown}
+                    aria-label="Export Markdown"
+                    className="size-8 rounded-xl text-[var(--text-secondary)] hover:bg-[var(--bg-well-hover)] hover:text-[var(--text-primary)]"
+                  >
+                    <Download className="size-3.5" />
+                  </Button>
+                }
+              />
+              <TooltipContent>Export .spec.md</TooltipContent>
+            </Tooltip>
+          </div>
         </div>
       </div>
 
@@ -288,7 +296,7 @@ export function ArtifactPane({
       ) : null}
 
       {/* Full-Height Document Body */}
-      <div className="min-h-0 flex-1 overflow-y-auto px-6 py-5">
+      <div className="min-h-0 flex-1 select-text overflow-y-auto px-6 py-5">
         {viewMode === "rendered" ? (
           <MarkdownRenderer content={handoffPrompt} />
         ) : (

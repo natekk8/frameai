@@ -6,6 +6,7 @@ import {
   Check,
   ChevronDown,
   Command,
+  Copy,
   Download,
   Folder,
   FolderInput,
@@ -46,6 +47,7 @@ import {
   TooltipContent,
   TooltipTrigger,
 } from "@/components/ui/tooltip";
+import { copyToClipboard } from "@/lib/clipboard";
 import { STUDIO_GREETINGS } from "@/lib/greetings";
 import {
   getTargetModelOption,
@@ -154,6 +156,7 @@ function ThinkPill({
 
 function AssistantMessageBlock({
   message,
+  previousUserPrompt,
   targetBrand,
   targetModelLabel,
   sessionTitle,
@@ -162,6 +165,7 @@ function AssistantMessageBlock({
   onSubmitDiscovery,
 }: {
   message: StudioMessage;
+  previousUserPrompt?: string;
   targetBrand: BrandFamily;
   targetModelLabel: string;
   sessionTitle: string;
@@ -171,6 +175,15 @@ function AssistantMessageBlock({
 }) {
   const parsed = message.parsed;
   const reduceMotion = useReducedMotion();
+  const [copiedBody, setCopiedBody] = useState(false);
+
+  const handleCopyBody = async () => {
+    const text = parsed?.handoffPrompt || parsed?.bodyText || message.rawContent;
+    const ok = await copyToClipboard(text);
+    if (!ok) return;
+    setCopiedBody(true);
+    window.setTimeout(() => setCopiedBody(false), 1600);
+  };
 
   return (
     <motion.article
@@ -232,6 +245,7 @@ function AssistantMessageBlock({
               targetBrand={targetBrand}
               targetModelLabel={targetModelLabel}
               sessionTitle={sessionTitle}
+              userPrompt={previousUserPrompt}
               isStreaming={parsed.handoffStreaming}
               isOpenInPane={isArtifactOpen}
               onOpenArtifact={onOpenArtifact}
@@ -239,8 +253,27 @@ function AssistantMessageBlock({
           ) : parsed?.mode === "DESIGN_CRITIQUE" && parsed.bodyText ? (
             <CritiqueCard bodyText={parsed.bodyText} />
           ) : parsed?.bodyText ? (
-            <div className="surface-card rounded-2xl px-5 py-4">
-              <MarkdownRenderer content={parsed.bodyText} />
+            <div className="flex flex-col gap-2">
+              <div data-liquid="" className="surface-card select-text rounded-2xl px-5 py-4">
+                <MarkdownRenderer content={parsed.bodyText} />
+              </div>
+              {!message.isStreaming ? (
+                <div className="flex items-center gap-1 pl-1">
+                  <button
+                    type="button"
+                    onClick={() => void handleCopyBody()}
+                    aria-label="Copy response"
+                    className="tactile-press inline-flex h-7 items-center gap-1.5 rounded-lg px-2 text-xs text-[var(--text-muted)] hover:bg-[var(--bg-well-hover)] hover:text-[var(--text-primary)]"
+                  >
+                    {copiedBody ? (
+                      <Check className="size-3.5 text-[var(--accent-emerald)]" />
+                    ) : (
+                      <Copy className="size-3.5" />
+                    )}
+                    <span>{copiedBody ? "Copied" : "Copy"}</span>
+                  </button>
+                </div>
+              ) : null}
             </div>
           ) : null}
         </div>
@@ -366,8 +399,9 @@ export function StudioView() {
     };
   }, [modelPopoverOpen]);
 
-  const activeSession =
-    sessions.find((s) => s.id === activeSessionId) ?? sessions[0];
+  const activeSession = activeSessionId
+    ? sessions.find((s) => s.id === activeSessionId)
+    : undefined;
   const messages = activeSession?.messages ?? [];
 
   const activeArtifactMessage = useMemo(() => {
@@ -521,9 +555,10 @@ export function StudioView() {
 
             {/* New Spec Button */}
             <Button
+              data-liquid=""
               variant="ghost"
               onClick={() => newSession()}
-              className="liquid-glass-pill mb-4 h-10 w-full justify-between rounded-xl px-3 text-xs font-medium text-[var(--text-primary)] hover:bg-[var(--bg-surface)]"
+              className="liquid-glass-pill tactile-press mb-4 h-10 w-full justify-between rounded-xl px-3 text-xs font-medium text-[var(--text-primary)] hover:bg-[var(--bg-surface)]"
             >
               <span className="flex items-center gap-2">
                 <Plus className="size-3.5 text-[var(--accent-primary)]" />
@@ -879,16 +914,14 @@ export function StudioView() {
                           </DropdownMenu>
                         ) : null}
 
-                        {sessions.length > 1 ? (
-                          <button
-                            type="button"
-                            onClick={() => deleteSession(sess.id)}
-                            aria-label={`Delete ${sess.title}`}
-                            className="flex size-6 shrink-0 items-center justify-center rounded-md text-[var(--text-muted)] opacity-0 transition-opacity duration-150 hover:bg-[var(--bg-well-hover)] hover:text-red-500 group-hover:opacity-100 focus-visible:opacity-100"
-                          >
-                            <Trash2 className="size-3" />
-                          </button>
-                        ) : null}
+                        <button
+                          type="button"
+                          onClick={() => deleteSession(sess.id)}
+                          aria-label={`Delete ${sess.title}`}
+                          className="flex size-6 shrink-0 items-center justify-center rounded-md text-[var(--text-muted)] opacity-0 transition-opacity duration-150 hover:bg-[var(--bg-well-hover)] hover:text-red-500 group-hover:opacity-100 focus-visible:opacity-100"
+                        >
+                          <Trash2 className="size-3" />
+                        </button>
                       </motion.div>
                     );
                   })}
@@ -1036,6 +1069,7 @@ export function StudioView() {
 
               {/* Bottom-Left Model Button (NO Ollama Logo — Clean Frame 1 Preview!) */}
               <button
+                data-liquid=""
                 type="button"
                 onClick={handleToggleModelPopover}
                 className="tactile-press flex min-w-0 flex-1 items-center gap-2.5 rounded-xl border border-[var(--border-subtle)] bg-[var(--bg-well)] px-2.5 py-2 text-left hover:bg-[var(--bg-well-hover)]"
@@ -1092,7 +1126,10 @@ export function StudioView() {
         <div className="relative flex min-w-0 flex-1 flex-col">
         {/* Floating Liquid Glass Top Chrome */}
         <header className="pointer-events-none absolute inset-x-0 top-0 z-20 px-4 pt-3.5">
-          <div className="liquid-glass-chrome pointer-events-auto mx-auto flex h-[54px] w-full max-w-[1040px] items-center justify-between gap-2.5 rounded-2xl px-2.5">
+          <div
+            data-liquid=""
+            className="liquid-glass-chrome pointer-events-auto mx-auto flex h-[54px] w-full max-w-[1040px] items-center justify-between gap-2.5 rounded-2xl px-2.5"
+          >
             <div className="flex min-w-0 items-center gap-2">
               {!sidebarOpen ? (
                 <Button
@@ -1106,7 +1143,7 @@ export function StudioView() {
                 </Button>
               ) : null}
 
-              {editingTitle ? (
+              {editingTitle && activeSession ? (
                 <Input
                   autoFocus
                   value={titleDraft}
@@ -1119,7 +1156,7 @@ export function StudioView() {
                   aria-label="Rename specification"
                   className="h-8 w-48 rounded-lg border-[var(--border-subtle)] bg-[var(--bg-surface)] px-2 text-xs"
                 />
-              ) : (
+              ) : activeSession ? (
                 <button
                   type="button"
                   onClick={startTitleRename}
@@ -1127,9 +1164,15 @@ export function StudioView() {
                   className="flex min-w-0 items-center gap-2 rounded-lg px-2 py-1 text-left transition-colors duration-150 hover:bg-[var(--bg-well)]"
                 >
                   <span className="truncate text-xs font-medium text-[var(--text-primary)]">
-                    {activeSession?.title ?? "Untitled Spec"}
+                    {activeSession.title}
                   </span>
                 </button>
+              ) : (
+                <span className="truncate px-2 text-xs font-medium text-[var(--text-muted)]">
+                  {activeProjectId
+                    ? (projectNameMap.get(activeProjectId) ?? "New Spec")
+                    : "New Spec"}
+                </span>
               )}
             </div>
 
@@ -1179,7 +1222,7 @@ export function StudioView() {
                           {active ? (
                             <motion.span
                               layoutId="brand-tab-pill"
-                              transition={{ type: "spring", stiffness: 480, damping: 36 }}
+                              transition={{ type: "spring", stiffness: 380, damping: 26, mass: 0.85 }}
                               className="absolute inset-0 rounded-lg border border-[var(--seg-active-border)] bg-[var(--seg-active-bg)] shadow-[var(--seg-active-shadow)]"
                             />
                           ) : null}
@@ -1248,7 +1291,7 @@ export function StudioView() {
                       {isActive ? (
                         <motion.span
                           layoutId="stack-active-pill"
-                          transition={{ type: "spring", stiffness: 460, damping: 36 }}
+                          transition={{ type: "spring", stiffness: 360, damping: 25, mass: 0.85 }}
                           className="absolute inset-0 rounded-[9px] border border-[var(--seg-active-border)] bg-[var(--seg-active-bg)] shadow-[var(--seg-active-shadow)]"
                         />
                       ) : null}
@@ -1356,6 +1399,7 @@ export function StudioView() {
                   {STARTER_PROMPTS.map((starter, idx) => (
                     <motion.button
                       key={starter.title}
+                      data-liquid=""
                       type="button"
                       initial={reduceMotion ? { opacity: 0 } : { opacity: 0, y: 10 }}
                       animate={{ opacity: 1, y: 0 }}
@@ -1388,7 +1432,7 @@ export function StudioView() {
                 </div>
               </div>
             ) : (
-              messages.map((msg) =>
+              messages.map((msg, msgIdx) =>
                 msg.role === "user" ? (
                   <motion.article
                     key={msg.id}
@@ -1405,7 +1449,7 @@ export function StudioView() {
                         You
                       </span>
                     </div>
-                    <div className="surface-card max-w-[82%] rounded-2xl px-4 py-3 text-sm leading-[1.55] text-[var(--text-primary)]">
+                    <div className="surface-card max-w-[82%] select-text rounded-2xl px-4 py-3 text-sm leading-[1.55] text-[var(--text-primary)]">
                       <MarkdownRenderer content={msg.rawContent} tone="primary" />
                     </div>
                   </motion.article>
@@ -1413,6 +1457,12 @@ export function StudioView() {
                   <AssistantMessageBlock
                     key={msg.id}
                     message={msg}
+                    previousUserPrompt={
+                      messages
+                        .slice(0, msgIdx)
+                        .reverse()
+                        .find((m) => m.role === "user")?.rawContent
+                    }
                     targetBrand={currentModel.brand}
                     targetModelLabel={`${currentModel.familyLabel} · ${currentModel.displayName}`}
                     sessionTitle={activeSession?.title ?? "frame-specification"}
@@ -1455,7 +1505,10 @@ export function StudioView() {
 
         {/* Floating Liquid Glass Composer Capsule */}
         <footer className="pointer-events-none absolute inset-x-0 bottom-0 z-20 px-6 pb-5">
-          <div className="liquid-glass-composer pointer-events-auto mx-auto flex w-full max-w-[740px] flex-col gap-2 rounded-[24px] p-2.5">
+          <div
+            data-liquid=""
+            className="liquid-glass-composer pointer-events-auto mx-auto flex w-full max-w-[740px] flex-col gap-2 rounded-[24px] p-2.5"
+          >
             <Textarea
               ref={textareaRef}
               value={draft}

@@ -1,6 +1,7 @@
 import { useEffect } from "react";
 import { AnimatePresence, motion, useReducedMotion } from "motion/react";
 import { CommandPalette } from "@/components/CommandPalette";
+import { LiquidGlassBackdrop } from "@/components/LiquidGlassDefs";
 import { OnboardingView } from "@/components/OnboardingView";
 import { StudioView } from "@/components/StudioView";
 import { TooltipProvider } from "@/components/ui/tooltip";
@@ -53,6 +54,7 @@ export default function App() {
 
   return (
     <TooltipProvider>
+      <LiquidGlassBackdrop />
       <AnimatePresence mode="wait">
         {view === "onboarding" ? (
           <motion.div

@@ -158,7 +158,7 @@ interface FrameState {
   projects: StudioProject[];
   activeProjectId: string | null;
   sessions: StudioSession[];
-  activeSessionId: string;
+  activeSessionId: string | null;
   activeArtifactMessageId: string | null;
 
   isGenerating: boolean;
@@ -352,8 +352,6 @@ async function fetchManifestHttpFallback(installedTags: string[]): Promise<Model
   };
 }
 
-const initialSession = createEmptySession();
-
 export const useFrameStore = create<FrameState>()(
   persist(
     (set, get) => ({
@@ -387,8 +385,8 @@ export const useFrameStore = create<FrameState>()(
 
       projects: [],
       activeProjectId: null,
-      sessions: [initialSession],
-      activeSessionId: initialSession.id,
+      sessions: [],
+      activeSessionId: null,
       activeArtifactMessageId: null,
 
       isGenerating: false,
@@ -436,13 +434,11 @@ export const useFrameStore = create<FrameState>()(
           description: description.trim(),
           createdAt: Date.now(),
         };
-        const { targetModel, stack, greetingIndex } = get();
-        const fresh = createEmptySession(targetModel, stack, project.id);
+        const { greetingIndex } = get();
         set((s) => ({
           projects: [project, ...s.projects],
           activeProjectId: project.id,
-          sessions: [fresh, ...s.sessions],
-          activeSessionId: fresh.id,
+          activeSessionId: null,
           activeArtifactMessageId: null,
           greetingIndex: pickRandomGreetingIndex(greetingIndex),
         }));
@@ -459,29 +455,30 @@ export const useFrameStore = create<FrameState>()(
       },
 
       selectProject: (projectId: string | null) => {
-        const { sessions, targetModel, stack, greetingIndex } = get();
+        const { sessions, greetingIndex } = get();
         if (projectId === null) {
           set({ activeProjectId: null });
           return;
         }
         const matching = sessions.find((s) => s.projectId === projectId);
         if (matching) {
+          const lastHandoff = [...matching.messages]
+            .reverse()
+            .find((m) => m.role === "assistant" && m.parsed?.handoffPrompt);
           set({
             activeProjectId: projectId,
             activeSessionId: matching.id,
-            activeArtifactMessageId: null,
+            activeArtifactMessageId: lastHandoff ? lastHandoff.id : null,
             targetModel: matching.targetModel,
             stack: matching.stack,
           });
         } else {
-          const fresh = createEmptySession(targetModel, stack, projectId);
-          set((s) => ({
+          set({
             activeProjectId: projectId,
-            sessions: [fresh, ...s.sessions],
-            activeSessionId: fresh.id,
+            activeSessionId: null,
             activeArtifactMessageId: null,
             greetingIndex: pickRandomGreetingIndex(greetingIndex),
-          }));
+          });
         }
       },
 
@@ -779,18 +776,23 @@ export const useFrameStore = create<FrameState>()(
         if (!trimmed || get().isGenerating) return;
 
         const state = get();
-        const activeSession =
-          state.sessions.find((s) => s.id === state.activeSessionId) ?? state.sessions[0];
-        if (!activeSession) return;
+        const existingSession = state.activeSessionId
+          ? state.sessions.find((s) => s.id === state.activeSessionId)
+          : undefined;
 
-        const sessionId = activeSession.id;
-        const isFirstMessage = activeSession.messages.length === 0;
+        const isNewDraft = !existingSession;
+        const sessionToUse =
+          existingSession ??
+          createEmptySession(state.targetModel, state.stack, state.activeProjectId);
+
+        const sessionId = sessionToUse.id;
+        const isFirstMessage = sessionToUse.messages.length === 0;
         const quickTitle = isFirstMessage
           ? deriveQuickTitle(trimmed)
-          : activeSession.title;
+          : sessionToUse.title;
 
-        const activeProject = activeSession.projectId
-          ? state.projects.find((p) => p.id === activeSession.projectId)
+        const activeProject = sessionToUse.projectId
+          ? state.projects.find((p) => p.id === sessionToUse.projectId)
           : undefined;
 
         const activeManifestModel =
@@ -817,7 +819,7 @@ export const useFrameStore = create<FrameState>()(
         const controller = new AbortController();
         const startTime = performance.now();
 
-        const history: OllamaMessage[] = [...activeSession.messages, userMsg].map((m) => ({
+        const history: OllamaMessage[] = [...sessionToUse.messages, userMsg].map((m) => ({
           role: m.role,
           content: m.rawContent,
         }));
@@ -849,12 +851,28 @@ export const useFrameStore = create<FrameState>()(
           }));
         };
 
-        updateSessionMessages((msgs) => [...msgs, userMsg, assistantMsg], quickTitle);
-        set({
-          isGenerating: true,
-          isRefining: false,
-          abortController: controller,
-        });
+        if (isNewDraft) {
+          const committedSession: StudioSession = {
+            ...sessionToUse,
+            title: quickTitle,
+            updatedAt: Date.now(),
+            messages: [userMsg, assistantMsg],
+          };
+          set((s) => ({
+            sessions: [committedSession, ...s.sessions],
+            activeSessionId: committedSession.id,
+            isGenerating: true,
+            isRefining: false,
+            abortController: controller,
+          }));
+        } else {
+          updateSessionMessages((msgs) => [...msgs, userMsg, assistantMsg], quickTitle);
+          set({
+            isGenerating: true,
+            isRefining: false,
+            abortController: controller,
+          });
+        }
 
         try {
           let thinkEndTime: number | null = null;
@@ -1003,20 +1021,19 @@ export const useFrameStore = create<FrameState>()(
       },
 
       newSession: (explicitProjectId) => {
-        const { abortController, targetModel, stack, activeProjectId, greetingIndex } = get();
+        const { abortController, activeProjectId, greetingIndex } = get();
         if (abortController) abortController.abort();
         const targetProjectId =
           explicitProjectId !== undefined ? explicitProjectId : activeProjectId;
-        const fresh = createEmptySession(targetModel, stack, targetProjectId);
-        set((s) => ({
-          sessions: [fresh, ...s.sessions],
-          activeSessionId: fresh.id,
+        set({
+          activeProjectId: targetProjectId,
+          activeSessionId: null,
           activeArtifactMessageId: null,
           greetingIndex: pickRandomGreetingIndex(greetingIndex),
           isGenerating: false,
           isRefining: false,
           abortController: null,
-        }));
+        });
       },
 
       selectSession: (id: string) => {
@@ -1051,13 +1068,12 @@ export const useFrameStore = create<FrameState>()(
       },
 
       deleteSession: (id: string) => {
-        const { sessions, activeSessionId, targetModel, stack, activeProjectId } = get();
+        const { sessions, activeSessionId } = get();
         const remaining = sessions.filter((s) => s.id !== id);
         if (remaining.length === 0) {
-          const fresh = createEmptySession(targetModel, stack, activeProjectId);
           set({
-            sessions: [fresh],
-            activeSessionId: fresh.id,
+            sessions: [],
+            activeSessionId: null,
             activeArtifactMessageId: null,
           });
           return;
@@ -1073,26 +1089,57 @@ export const useFrameStore = create<FrameState>()(
     }),
     {
       name: "frame-desktop-storage-v2",
-      partialize: (state) => ({
-        theme: state.theme,
-        sidebarOpen: state.sidebarOpen,
-        selectedQuant: state.selectedQuant,
-        selectedModelId: state.selectedModelId,
-        targetModel: state.targetModel,
-        stack: state.stack,
-        deepBlueprint: state.deepBlueprint,
-        projects: state.projects,
-        activeProjectId: state.activeProjectId,
-        sessions: state.sessions.map((sess) => ({
-          ...sess,
-          messages: sess.messages.map((m) => ({
-            ...m,
-            isStreaming: false,
-            isRefining: false,
-          })),
-        })),
-        activeSessionId: state.activeSessionId,
-      }),
+      partialize: (state) => {
+        const nonEmptySessions = state.sessions
+          .filter((sess) => sess.messages.length > 0)
+          .map((sess) => ({
+            ...sess,
+            messages: sess.messages.map((m) => ({
+              ...m,
+              isStreaming: false,
+              isRefining: false,
+            })),
+          }));
+        const activeStillValid =
+          state.activeSessionId !== null &&
+          nonEmptySessions.some((s) => s.id === state.activeSessionId);
+        return {
+          theme: state.theme,
+          sidebarOpen: state.sidebarOpen,
+          selectedQuant: state.selectedQuant,
+          selectedModelId: state.selectedModelId,
+          targetModel: state.targetModel,
+          stack: state.stack,
+          deepBlueprint: state.deepBlueprint,
+          projects: state.projects,
+          activeProjectId: state.activeProjectId,
+          sessions: nonEmptySessions,
+          activeSessionId: activeStillValid ? state.activeSessionId : null,
+        };
+      },
+      onRehydrateStorage: () => (state) => {
+        if (!state) return;
+        // Clean up any legacy empty "Untitled Spec" chats or corrupted "Thinking Process" titles
+        const cleaned = state.sessions
+          .filter((sess) => sess.messages.length > 0)
+          .map((sess) => {
+            if (/^thinking\s+process/i.test(sess.title.trim())) {
+              const firstUser = sess.messages.find((m) => m.role === "user");
+              return {
+                ...sess,
+                title: firstUser ? deriveQuickTitle(firstUser.rawContent) : "Specification",
+              };
+            }
+            return sess;
+          });
+        state.sessions = cleaned;
+        if (
+          state.activeSessionId &&
+          !cleaned.some((s) => s.id === state.activeSessionId)
+        ) {
+          state.activeSessionId = null;
+        }
+      },
     }
   )
 );

@@ -38,6 +38,7 @@ async function streamViaTauri(params: {
   messages: OllamaMessage[];
   numCtx: number;
   temperature: number;
+  think?: boolean;
   signal?: AbortSignal;
   onToken: (accumulated: string) => void;
 }): Promise<string> {
@@ -71,6 +72,7 @@ async function streamViaTauri(params: {
       messages: params.messages,
       numCtx: params.numCtx,
       temperature: params.temperature,
+      think: params.think,
     });
   } finally {
     unlisten();
@@ -89,10 +91,11 @@ async function streamViaHttp(params: {
   messages: OllamaMessage[];
   numCtx: number;
   temperature: number;
+  think?: boolean;
   signal?: AbortSignal;
   onToken: (accumulated: string) => void;
 }): Promise<string> {
-  const body = JSON.stringify({
+  const payload: Record<string, unknown> = {
     model: params.modelTag,
     stream: true,
     options: {
@@ -100,7 +103,11 @@ async function streamViaHttp(params: {
       temperature: params.temperature,
     },
     messages: params.messages,
-  });
+  };
+  if (typeof params.think === "boolean") {
+    payload.think = params.think;
+  }
+  const body = JSON.stringify(payload);
 
   // In Vite dev preview, use same-origin proxy `/ollama/api/chat` to avoid CORS `Failed to fetch`
   const endpoints = ["/ollama/api/chat", "http://127.0.0.1:11434/api/chat"];
@@ -211,6 +218,31 @@ export async function streamOllamaChat(params: {
  * Generates a concise 2-4 word chat title locally (instant fallback) and optionally
  * refines it from the compiled blueprint or a fast 1-shot Ollama title call.
  */
+const TRAILING_STOPWORDS = new Set([
+  "a",
+  "an",
+  "and",
+  "by",
+  "dla",
+  "do",
+  "for",
+  "i",
+  "in",
+  "na",
+  "o",
+  "of",
+  "on",
+  "or",
+  "oraz",
+  "the",
+  "to",
+  "u",
+  "w",
+  "with",
+  "z",
+  "ze",
+]);
+
 export function deriveQuickTitle(prompt: string): string {
   const cleaned = prompt
     .replace(/[`*_#<>[\]()]/g, " ")
@@ -223,16 +255,23 @@ export function deriveQuickTitle(prompt: string): string {
 
   const words = cleaned
     .split(" ")
-    .filter((w) => w.length > 1)
+    .map((w) => w.replace(/[.,:;!?]+$/, ""))
+    .filter((w) => w.length > 0)
     .slice(0, 4);
+
+  while (words.length > 1 && TRAILING_STOPWORDS.has(words[words.length - 1].toLowerCase())) {
+    words.pop();
+  }
 
   if (words.length === 0) return "New Specification";
 
   return words
     .map((w) => w.charAt(0).toUpperCase() + w.slice(1))
-    .join(" ")
-    .replace(/[.,:;!?]+$/, "");
+    .join(" ");
 }
+
+const INVALID_TITLE_RE =
+  /\b(thinking|process|reasoning|thought|analyze|analysis|chain of thought|step\s*\d|request|untitled|handoff|prompt)\b/i;
 
 export async function generateSmartTitle(params: {
   prompt: string;
@@ -243,11 +282,11 @@ export async function generateSmartTitle(params: {
     {
       role: "system",
       content:
-        "Return ONLY a concise 2 to 4 word title summarizing the product or UI request. Same language as the user. No quotes, no markdown, no punctuation, no reasoning.",
+        "Return ONLY a concise 2 to 4 word product title summarizing the user's request. Same language as the user. No quotes, no markdown, no punctuation, no explanation.",
     },
     {
       role: "user",
-      content: params.prompt.slice(0, 400),
+      content: params.prompt.slice(0, 320),
     },
   ];
 
@@ -259,6 +298,7 @@ export async function generateSmartTitle(params: {
         messages,
         numCtx: 1024,
         temperature: 0.1,
+        think: false,
         onToken: () => {},
       });
     } else {
@@ -267,21 +307,36 @@ export async function generateSmartTitle(params: {
         messages,
         numCtx: 1024,
         temperature: 0.1,
+        think: false,
         onToken: () => {},
       });
     }
 
-    const stripped = raw
+    // Strip both closed <think>...</think> and any unclosed <think>... block completely
+    const withoutThink = raw
       .replace(/<think>[\s\S]*?<\/think>/gi, "")
+      .replace(/<think>[\s\S]*$/gi, "")
       .replace(/<\/?[^>]+>/g, "")
-      .replace(/["'`*#]/g, "")
+      .replace(/^thinking\s+process\s*:?[\s\S]*$/gim, "")
+      .replace(/["'`*#]/g, "");
+
+    const candidate = withoutThink
       .split("\n")
       .map((l) => l.trim())
-      .find((l) => l.length >= 2);
+      .find((l) => l.length >= 2 && !INVALID_TITLE_RE.test(l));
 
-    if (!stripped) return null;
-    const short = stripped.split(/\s+/).slice(0, 5).join(" ").replace(/[.:;!?]+$/, "");
-    return short.length >= 2 && short.length <= 48 ? short : null;
+    if (!candidate) return null;
+    const short = candidate
+      .split(/\s+/)
+      .slice(0, 4)
+      .join(" ")
+      .replace(/[.:;!?]+$/, "")
+      .trim();
+
+    if (short.length < 2 || short.length > 44 || INVALID_TITLE_RE.test(short)) {
+      return null;
+    }
+    return short;
   } catch {
     return null;
   }

@@ -234,6 +234,66 @@ function extractDiscoveryCardsForUI(rawBlock: string): DiscoveryCard[] | null {
   }
 }
 
+const RE_ALT_HANDOFF =
+  /<(?:blueprint|specification|compiled_prompt|prompt)>\s*([\s\S]*?)\s*<\/(?:blueprint|specification|compiled_prompt|prompt)>/i;
+
+/**
+ * Heuristic fallback when the 4B model emits a complete architectural specification
+ * prompt directly in Markdown (or inside a fenced ```markdown block) without wrapping
+ * it in `<handoff_prompt>...</handoff_prompt>`.
+ */
+function extractUnwrappedBlueprint(afterThink: string): {
+  preamble: string;
+  handoffPrompt: string;
+} | null {
+  const trimmed = afterThink.trim();
+  if (trimmed.length < 220) return null;
+
+  // Case 1: Model wrapped the blueprint in a single large markdown/text code fence
+  const fenceMatch = /```(?:markdown|md|prompt|text)?\s*\n([\s\S]{200,}?)\n```/i.exec(trimmed);
+  if (fenceMatch) {
+    const inner = fenceMatch[1].trim();
+    const looksLikeSpec =
+      /\bMUST\b/.test(inner) ||
+      /^#{1,2}\s+/m.test(inner) ||
+      /\boklch\(/i.test(inner) ||
+      /\bAcceptance Criteria\b/i.test(inner);
+    if (looksLikeSpec) {
+      const before = trimmed.slice(0, fenceMatch.index).trim();
+      return { preamble: before, handoffPrompt: inner };
+    }
+  }
+
+  // Case 2: Bare Markdown blueprint starting with `# Identity`, `# CRITICAL CONSTRAINTS`, or `## ` headings
+  const hasMust = /\bMUST\b/.test(trimmed);
+  const hasMustNot = /\bMUST NOT\b/.test(trimmed);
+  const hasGwt = /\bGiven\b/.test(trimmed) && /\bWhen\b/.test(trimmed) && /\bThen\b/.test(trimmed);
+  const hasStrongHeader =
+    /^#\s+(?:CRITICAL CONSTRAINTS|Identity|Architecture|Specification|Blueprint|System|UI\/UX)\b/im.test(
+      trimmed
+    ) ||
+    /^##\s+(?:Architecture|Visual|Acceptance Criteria|State|Design System|Layout|Components)\b/im.test(
+      trimmed
+    );
+  const headingCount = (trimmed.match(/^#{1,2}\s+\S+/gm) ?? []).length;
+
+  const isLikelyBlueprint =
+    (hasStrongHeader && (hasMust || hasGwt || headingCount >= 2)) ||
+    (hasMust && hasMustNot && headingCount >= 2) ||
+    (hasGwt && headingCount >= 2);
+
+  if (!isLikelyBlueprint) return null;
+
+  const firstHeadingIdx = trimmed.search(/^#{1,2}\s+\S+/m);
+  if (firstHeadingIdx > 0 && firstHeadingIdx < 320) {
+    const lead = trimmed.slice(0, firstHeadingIdx).trim();
+    const spec = trimmed.slice(firstHeadingIdx).trim();
+    return { preamble: lead, handoffPrompt: spec };
+  }
+
+  return { preamble: "", handoffPrompt: trimmed };
+}
+
 export function parseFrameResponse(rawCompletion: string, forcedCritique = false): ParsedFrameResponse {
   const normalized = normalizeThinkPrefix(rawCompletion);
   const thinkMatch = RE_THINK.exec(normalized);
@@ -246,7 +306,7 @@ export function parseFrameResponse(rawCompletion: string, forcedCritique = false
   }
 
   const cardsMatch = RE_DISCOVERY_CARDS.exec(afterThink);
-  const handoffMatch = RE_HANDOFF.exec(afterThink);
+  const handoffMatch = RE_HANDOFF.exec(afterThink) ?? RE_ALT_HANDOFF.exec(afterThink);
 
   const discoveryCards = cardsMatch ? extractDiscoveryCardsForUI(cardsMatch[1]) : null;
 
@@ -272,9 +332,25 @@ export function parseFrameResponse(rawCompletion: string, forcedCritique = false
     preamble = afterThink.slice(0, afterThink.indexOf("<discovery_cards>")).trim();
   }
 
+  // Fallback: if model forgot `<handoff_prompt>` tags on a full blueprint spec,
+  // still promote it cleanly into the Artifact Document pane!
+  if (
+    !forcedCritique &&
+    !discoveryCards &&
+    !afterThink.includes("<discovery_cards>") &&
+    handoffPrompt === null
+  ) {
+    const unwrapped = extractUnwrappedBlueprint(afterThink);
+    if (unwrapped) {
+      handoffPrompt = unwrapped.handoffPrompt;
+      preamble = unwrapped.preamble;
+    }
+  }
+
   const cleanBodyText = afterThink
     .replace(RE_DISCOVERY_CARDS, "")
     .replace(RE_HANDOFF, "")
+    .replace(RE_ALT_HANDOFF, "")
     .replace(/<discovery_cards>[\s\S]*$/i, "")
     .replace(/<handoff_prompt>[\s\S]*$/i, "")
     .trim();
@@ -417,12 +493,12 @@ export function evaluateCompletion(
   } else if (mode === "BLUEPRINT_HANDOFF") {
     lintMax = 7.5;
     const match = RE_HANDOFF.exec(afterThink);
-    if (!match) {
+    const body = match ? match[1].trim() : (parsed.handoffPrompt ?? "").trim();
+    if (!body) {
       failedRules.push("missing_or_unclosed_handoff_prompt");
       penalties -= 1.5;
       repairDirectives.push("Wrap the complete blueprint inside `<handoff_prompt>...</handoff_prompt>`.");
     } else {
-      const body = match[1].trim();
       if (body.length >= 350) {
         blueprintLinter += 2.0;
         passedRules.push("complete_closed_handoff_prompt");
