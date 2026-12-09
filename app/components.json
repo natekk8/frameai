@@ -22,7 +22,6 @@
   "menuColor": "default",
   "menuAccent": "subtle",
   "registries": {
-    "@assistant-ui": "https://r.assistant-ui.com/styles/{style}/{name}.json",
     "@coss": "https://coss.com/ui/r/{name}.json",
     "@diceui": "https://diceui.com/r/{name}.json",
     "@kibo-ui": "https://www.kibo-ui.com/r/{name}.json",

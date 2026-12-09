@@ -28,6 +28,12 @@ artifacts_qwen35/*
 *.onnx_data
 *.bin
 *.pt
+*.gguf
+*.safetensors
+artifacts_v2/
+unsloth_compiled_cache/
+app/src-tauri/target/
+*.tsbuildinfo
 
 # OS & Editor
 .DS_Store

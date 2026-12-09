@@ -1,0 +1,190 @@
+import { useEffect, useState } from "react";
+import { Check, CornerDownLeft } from "lucide-react";
+import { Button } from "@/components/ui/button";
+import { Input } from "@/components/ui/input";
+import type { DiscoveryCard } from "@/lib/rewardEngine";
+import { cn } from "@/lib/utils";
+
+interface DiscoveryCardsProps {
+  cards: DiscoveryCard[];
+  disabled?: boolean;
+  onSubmitDecisions: (summary: string) => void;
+}
+
+export function DiscoveryCards({
+  cards,
+  disabled = false,
+  onSubmitDecisions,
+}: DiscoveryCardsProps) {
+  const [selections, setSelections] = useState<Record<string, string>>({});
+  const [customDrafts, setCustomDrafts] = useState<Record<string, string>>({});
+  const [activeCardIndex, setActiveCardIndex] = useState(0);
+  const [submitted, setSubmitted] = useState(false);
+
+  const commitIfComplete = (nextSelections: Record<string, string>) => {
+    if (submitted || disabled) return;
+    const ready = cards.every((c) => Boolean(nextSelections[c.id]?.trim()));
+    if (!ready) return;
+
+    setSubmitted(true);
+    const lines = cards.map(
+      (c) => `- ${c.question} → ${nextSelections[c.id]}`
+    );
+    onSubmitDecisions(
+      `Architectural decisions:\n${lines.join("\n")}\n\nCompile the full <handoff_prompt> now.`
+    );
+  };
+
+  const handleSelectOption = (card: DiscoveryCard, label: string, idx: number) => {
+    if (submitted || disabled) return;
+    const next = { ...selections, [card.id]: label };
+    setSelections(next);
+    if (idx + 1 < cards.length) {
+      setActiveCardIndex(idx + 1);
+    }
+    commitIfComplete(next);
+  };
+
+  const handleCustomSubmit = (card: DiscoveryCard, idx: number) => {
+    if (submitted || disabled) return;
+    const val = (customDrafts[card.id] ?? "").trim();
+    if (!val) return;
+    const next = { ...selections, [card.id]: val };
+    setSelections(next);
+    if (idx + 1 < cards.length) {
+      setActiveCardIndex(idx + 1);
+    }
+    commitIfComplete(next);
+  };
+
+  useEffect(() => {
+    if (submitted || disabled) return;
+    const onKeyDown = (e: KeyboardEvent) => {
+      const target = e.target as HTMLElement | null;
+      if (
+        target &&
+        (target.tagName === "INPUT" ||
+          target.tagName === "TEXTAREA" ||
+          target.isContentEditable)
+      ) {
+        return;
+      }
+      const num = Number(e.key);
+      if (num >= 1 && num <= 4) {
+        const card = cards[activeCardIndex];
+        if (!card) return;
+        const opt = card.options[num - 1];
+        if (opt) {
+          e.preventDefault();
+          handleSelectOption(card, opt.label, activeCardIndex);
+        }
+      }
+    };
+    window.addEventListener("keydown", onKeyDown);
+    return () => window.removeEventListener("keydown", onKeyDown);
+  });
+
+  return (
+    <div className="flex flex-col gap-3.5">
+      {cards.map((card, cardIdx) => {
+        const selected = selections[card.id];
+        const isActive = activeCardIndex === cardIdx && !submitted;
+
+        return (
+          <section
+            key={card.id}
+            onClick={() => setActiveCardIndex(cardIdx)}
+            className={cn(
+              "surface-card flex flex-col gap-3.5 rounded-2xl p-4 transition-[border-color] duration-150 ease-[var(--ease-out)]",
+              isActive && "border-[var(--accent-primary)]/45"
+            )}
+          >
+            <div className="flex flex-col gap-1">
+              <div className="flex items-start justify-between gap-3">
+                <h3 className="text-balance text-sm font-medium leading-[1.35] text-[var(--text-primary)]">
+                  {card.question}
+                </h3>
+                <span className="shrink-0 rounded-full border border-[var(--border-subtle)] bg-[var(--bg-canvas)]/70 px-2 py-0.5 font-mono text-[10px] tabular-nums text-[var(--text-muted)]">
+                  {cardIdx + 1} / {cards.length}
+                </span>
+              </div>
+              <p className="text-pretty text-xs leading-[1.45] text-[var(--text-muted)]">
+                {card.why}
+              </p>
+            </div>
+
+            <div className="grid gap-2 sm:grid-cols-2">
+              {card.options.map((opt, optIdx) => {
+                const isSelected = selected === opt.label;
+                return (
+                  <button
+                    key={opt.label}
+                    type="button"
+                    disabled={submitted || disabled}
+                    onClick={() => handleSelectOption(card, opt.label, cardIdx)}
+                    className={cn(
+                      "hover-lift flex min-h-[52px] items-start gap-2.5 rounded-xl border p-3 text-left disabled:pointer-events-none disabled:opacity-55",
+                      isSelected
+                        ? "border-[var(--accent-primary)]/75 bg-[var(--accent-primary-soft)]"
+                        : "border-[var(--border-subtle)] bg-[var(--bg-canvas)]/65 hover:border-white/15 hover:bg-[var(--bg-elevated)]/60"
+                    )}
+                  >
+                    <span
+                      className={cn(
+                        "mt-0.5 flex size-5 shrink-0 items-center justify-center rounded-md border font-mono text-[11px] tabular-nums",
+                        isSelected
+                          ? "border-[var(--accent-primary)] bg-[var(--accent-primary)] text-[var(--primary-foreground)]"
+                          : "border-[var(--border-subtle)] bg-white/[0.03] text-[var(--text-muted)]"
+                      )}
+                    >
+                      {isSelected ? <Check className="size-3" /> : optIdx + 1}
+                    </span>
+                    <div className="flex min-w-0 flex-col gap-0.5">
+                      <span className="text-xs font-medium text-[var(--text-primary)]">
+                        {opt.label}
+                      </span>
+                      <span className="text-pretty text-[11.5px] leading-[1.4] text-[var(--text-muted)]">
+                        {opt.description}
+                      </span>
+                    </div>
+                  </button>
+                );
+              })}
+            </div>
+
+            {card.allow_other ? (
+              <div className="flex items-center gap-2">
+                <Input
+                  value={customDrafts[card.id] ?? ""}
+                  disabled={submitted || disabled}
+                  onChange={(e) =>
+                    setCustomDrafts((prev) => ({ ...prev, [card.id]: e.target.value }))
+                  }
+                  onKeyDown={(e) => {
+                    if (e.key === "Enter") {
+                      e.preventDefault();
+                      handleCustomSubmit(card, cardIdx);
+                    }
+                  }}
+                  placeholder="Custom direction…"
+                  className="h-10 rounded-xl border-[var(--border-subtle)] bg-[var(--bg-canvas)]/70 text-xs"
+                />
+                <Button
+                  type="button"
+                  size="sm"
+                  variant="secondary"
+                  disabled={submitted || disabled || !(customDrafts[card.id] ?? "").trim()}
+                  onClick={() => handleCustomSubmit(card, cardIdx)}
+                  className="h-10 rounded-xl px-3.5"
+                >
+                  <CornerDownLeft data-icon="inline-start" />
+                  Apply
+                </Button>
+              </div>
+            ) : null}
+          </section>
+        );
+      })}
+    </div>
+  );
+}

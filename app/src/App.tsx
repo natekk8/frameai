@@ -1,153 +1,53 @@
-import { useMemo, useRef } from 'react'
-import { AnimatePresence, motion } from 'motion/react'
-import { AssistantRuntimeProvider, useLocalRuntime } from '@assistant-ui/react'
-import { TooltipProvider } from '@/components/ui/tooltip'
-import { Sheet, SheetContent } from '@/components/ui/sheet'
-import { StudioProvider, useStudioStore } from '@/store/useStudioStore'
-import { createFrameMockAdapter } from '@/lib/frameMockAdapter'
-import { OnboardingScreen } from '@/components/onboarding/OnboardingScreen'
-import { Sidebar } from '@/components/layout/Sidebar'
-import { CommandPalette } from '@/components/layout/CommandPalette'
-import { SettingsDialog } from '@/components/layout/SettingsDialog'
-import { FrameThread } from '@/components/chat/FrameThread'
-import { BlueprintPanel } from '@/components/chat/BlueprintPanel'
-
-function ThreadRuntimeHost({ threadId }: { threadId: string }) {
-  const { selectedTargetModel, promptMode } = useStudioStore()
-  const modelRef = useRef(selectedTargetModel)
-  const modeRef = useRef(promptMode)
-  modelRef.current = selectedTargetModel
-  modeRef.current = promptMode
-
-  const adapter = useMemo(
-    () =>
-      createFrameMockAdapter({
-        getTargetModelId: () => modelRef.current,
-        getPromptMode: () => modeRef.current,
-      }),
-    []
-  )
-
-  const runtime = useLocalRuntime(adapter)
-
-  return (
-    <AssistantRuntimeProvider runtime={runtime}>
-      <FrameThread threadId={threadId} />
-    </AssistantRuntimeProvider>
-  )
-}
-
-function FrameStudioApp() {
-  const {
-    hasCompletedOnboarding,
-    selectedTargetModel,
-    completeOnboarding,
-    activeThreadId,
-    sidebarOpen,
-    setSidebarOpen,
-    mobileSidebarOpen,
-    setMobileSidebarOpen,
-    activeBlueprint,
-    setActiveBlueprint,
-  } = useStudioStore()
-
-  return (
-    <AnimatePresence mode="wait">
-      {!hasCompletedOnboarding ? (
-        <motion.div
-          key="onboarding"
-          initial={{ opacity: 0 }}
-          animate={{ opacity: 1 }}
-          exit={{ opacity: 0, scale: 0.99 }}
-          transition={{ duration: 0.28, ease: [0.22, 1, 0.36, 1] }}
-          className="h-full w-full"
-        >
-          <OnboardingScreen
-            initialModel={selectedTargetModel}
-            onComplete={completeOnboarding}
-          />
-        </motion.div>
-      ) : (
-        <motion.div
-          key="studio"
-          initial={{ opacity: 0 }}
-          animate={{ opacity: 1 }}
-          transition={{ duration: 0.32, ease: [0.22, 1, 0.36, 1] }}
-          className="flex h-full w-full overflow-hidden bg-canvas"
-        >
-          {/* Desktop Collapsible Left Sidebar */}
-          <AnimatePresence initial={false}>
-            {sidebarOpen && (
-              <motion.div
-                key="desktop-sidebar"
-                initial={{ width: 0, opacity: 0 }}
-                animate={{ width: 264, opacity: 1 }}
-                exit={{ width: 0, opacity: 0 }}
-                transition={{ duration: 0.2, ease: [0.22, 1, 0.36, 1] }}
-                className="hidden lg:block h-full overflow-hidden shrink-0"
-              >
-                <Sidebar onCollapse={() => setSidebarOpen(false)} />
-              </motion.div>
-            )}
-          </AnimatePresence>
-
-          {/* Mobile Drawer Sidebar */}
-          <Sheet open={mobileSidebarOpen} onOpenChange={setMobileSidebarOpen}>
-            <SheetContent
-              side="left"
-              className="w-[264px] p-0 border-r border-sidebar-border bg-sidebar"
-            >
-              <Sidebar className="w-full border-r-0" />
-            </SheetContent>
-          </Sheet>
-
-          {/* Main Thread Canvas (remounts cleanly per threadId for fresh LocalRuntime) */}
-          <ThreadRuntimeHost key={activeThreadId} threadId={activeThreadId} />
-
-          {/* Desktop Right-Hand Blueprint Inspector */}
-          <AnimatePresence>
-            {activeBlueprint && (
-              <div className="hidden lg:flex h-full shrink-0">
-                <BlueprintPanel
-                  artifact={activeBlueprint}
-                  onClose={() => setActiveBlueprint(null)}
-                />
-              </div>
-            )}
-          </AnimatePresence>
-
-          {/* Mobile Blueprint Sheet */}
-          <Sheet
-            open={Boolean(activeBlueprint) && typeof window !== 'undefined' && window.innerWidth < 1024}
-            onOpenChange={(open) => {
-              if (!open) setActiveBlueprint(null)
-            }}
-          >
-            <SheetContent side="right" className="w-full sm:max-w-[480px] p-0 border-l border-border bg-surface">
-              {activeBlueprint && (
-                <BlueprintPanel
-                  artifact={activeBlueprint}
-                  onClose={() => setActiveBlueprint(null)}
-                />
-              )}
-            </SheetContent>
-          </Sheet>
-
-          {/* Global Studio Overlays */}
-          <CommandPalette />
-          <SettingsDialog />
-        </motion.div>
-      )}
-    </AnimatePresence>
-  )
-}
+import { useEffect } from "react";
+import { CommandPalette } from "@/components/CommandPalette";
+import { OnboardingView } from "@/components/OnboardingView";
+import { StudioView } from "@/components/StudioView";
+import { TooltipProvider } from "@/components/ui/tooltip";
+import { useFrameStore } from "@/store/useFrameStore";
 
 export default function App() {
+  const theme = useFrameStore((s) => s.theme);
+  const view = useFrameStore((s) => s.view);
+  const toggleCommandPalette = useFrameStore((s) => s.toggleCommandPalette);
+  const newSession = useFrameStore((s) => s.newSession);
+  const toggleSidebar = useFrameStore((s) => s.toggleSidebar);
+  const setView = useFrameStore((s) => s.setView);
+
+  useEffect(() => {
+    const root = document.documentElement;
+    if (theme === "dark") {
+      root.classList.add("dark");
+    } else {
+      root.classList.remove("dark");
+    }
+  }, [theme]);
+
+  useEffect(() => {
+    const onKeyDown = (e: KeyboardEvent) => {
+      const mod = e.metaKey || e.ctrlKey;
+      if (!mod) return;
+      const key = e.key.toLowerCase();
+
+      if (key === "k") {
+        e.preventDefault();
+        toggleCommandPalette();
+      } else if (key === "n" && !e.shiftKey) {
+        e.preventDefault();
+        setView("studio");
+        newSession();
+      } else if (key === "b" && view === "studio") {
+        e.preventDefault();
+        toggleSidebar();
+      }
+    };
+    window.addEventListener("keydown", onKeyDown);
+    return () => window.removeEventListener("keydown", onKeyDown);
+  }, [newSession, setView, toggleCommandPalette, toggleSidebar, view]);
+
   return (
     <TooltipProvider>
-      <StudioProvider>
-        <FrameStudioApp />
-      </StudioProvider>
+      {view === "onboarding" ? <OnboardingView /> : <StudioView />}
+      <CommandPalette />
     </TooltipProvider>
-  )
+  );
 }
